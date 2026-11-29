@@ -1,0 +1,106 @@
+/*
+ * BANCO.JS - conversa com o Supabase (login e dados).
+ * Nenhuma tela é desenhada aqui: só salvar, ler e apagar.
+ */
+(function (raiz) {
+  'use strict';
+
+  var TABELAS = ['pessoas', 'categorias', 'cartoes', 'recorrentes', 'lancamentos', 'acertos', 'regras_categoria'];
+  var sb = null;
+
+  function iniciar() {
+    if (!raiz.supabase || !raiz.supabase.createClient) throw new Error('supabase-indisponivel');
+    sb = raiz.supabase.createClient(raiz.CONFIG.SUPABASE_URL, raiz.CONFIG.SUPABASE_KEY, {
+      auth: { persistSession: true, autoRefreshToken: true }
+    });
+  }
+
+  // Espera uma chamada ao Supabase e transforma erro em exceção com texto legível.
+  async function ok(promessa) {
+    var r = await promessa;
+    if (r.error) throw new Error(r.error.message || 'Erro desconhecido');
+    return r.data;
+  }
+
+  /* ---------- login ---------- */
+
+  async function sessao() {
+    var r = await sb.auth.getSession();
+    return r.data && r.data.session ? r.data.session : null;
+  }
+
+  async function entrar(email, senha) {
+    var r = await sb.auth.signInWithPassword({ email: email, password: senha });
+    if (r.error) throw new Error(r.error.message);
+    return r.data.session;
+  }
+
+  async function sair() {
+    await sb.auth.signOut();
+  }
+
+  /* ---------- categorias e regras ---------- */
+
+  async function categorias() {
+    var dados = await ok(sb.from('categorias').select('*').order('nome', { ascending: true }));
+    if (!dados || !dados.length) {
+      // primeiro acesso: cria as categorias padrão
+      await ok(sb.rpc('criar_categorias_padrao'));
+      dados = await ok(sb.from('categorias').select('*').order('nome', { ascending: true }));
+    }
+    return dados || [];
+  }
+
+  async function regras() {
+    return (await ok(sb.from('regras_categoria').select('*'))) || [];
+  }
+
+  async function salvarRegra(palavra, categoriaId) {
+    var s = await sessao();
+    if (!s) return;
+    await ok(sb.from('regras_categoria').upsert(
+      { user_id: s.user.id, palavra: palavra, categoria_id: categoriaId },
+      { onConflict: 'user_id,palavra' }
+    ));
+  }
+
+  /* ---------- lançamentos ---------- */
+
+  async function lancamentos(meses) {
+    return (await ok(
+      sb.from('lancamentos').select('*')
+        .in('mes_competencia', meses)
+        .order('data', { ascending: false })
+        .order('criado_em', { ascending: false })
+    )) || [];
+  }
+
+  async function inserir(linhas) {
+    return await ok(sb.from('lancamentos').insert(linhas).select());
+  }
+
+  async function atualizar(id, campos) {
+    await ok(sb.from('lancamentos').update(campos).eq('id', id));
+  }
+
+  async function excluir(coluna, valor) {
+    await ok(sb.from('lancamentos').delete().eq(coluna, valor));
+  }
+
+  /* ---------- backup ---------- */
+
+  async function backup() {
+    var saida = { app: 'financas', versao: 1, gerado_em: new Date().toISOString(), tabelas: {} };
+    for (var i = 0; i < TABELAS.length; i++) {
+      saida.tabelas[TABELAS[i]] = (await ok(sb.from(TABELAS[i]).select('*'))) || [];
+    }
+    return saida;
+  }
+
+  raiz.Banco = {
+    iniciar: iniciar, sessao: sessao, entrar: entrar, sair: sair,
+    categorias: categorias, regras: regras, salvarRegra: salvarRegra,
+    lancamentos: lancamentos, inserir: inserir, atualizar: atualizar, excluir: excluir,
+    backup: backup
+  };
+})(window);

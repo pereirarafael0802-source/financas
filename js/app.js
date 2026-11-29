@@ -1,0 +1,742 @@
+/*
+ * APP.JS - desenha as telas e liga tudo (Util + Banco).
+ * Etapa 3a: login, resumo do mês, lista de lançamentos, novo lançamento, backup.
+ */
+(function () {
+  'use strict';
+
+  var U = window.Util;
+  var B = window.Banco;
+  var raiz = document.getElementById('app');
+
+  var estado = {
+    usuario: null,
+    aba: 'inicio',
+    mes: U.primeiroDiaDoMes(U.hojeISO()),
+    cats: [],
+    regras: [],
+    lancs: [],
+    anterior: [],
+    busca: '',
+    carregando: false,
+    erro: '',
+    ocultarLembrete: false,
+    form: null
+  };
+  var tokenCarga = 0;
+  var avisoTimer = null;
+
+  function $(s, r) { return (r || document).querySelector(s); }
+  function esc(s) { return U.esc(s); }
+  function capitalizar(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+
+  /* ---------- ícones ---------- */
+  function svg(corpo, tam) {
+    tam = tam || 24;
+    return '<svg width="' + tam + '" height="' + tam + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + corpo + '</svg>';
+  }
+  var ICO = {
+    casa: svg('<path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6h-6v6H5a1 1 0 0 1-1-1z"/>'),
+    lista: svg('<path d="M8 6h12M8 12h12M8 18h12"/><path d="M4 6h.01M4 12h.01M4 18h.01"/>'),
+    mais: svg('<path d="M12 5v14M5 12h14"/>', 26),
+    menu: svg('<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>'),
+    esq: svg('<path d="M14.5 6l-6 6 6 6"/>', 20),
+    dir: svg('<path d="M9.5 6l6 6-6 6"/>', 20),
+    fechar: svg('<path d="M6 6l12 12M18 6L6 18"/>', 20)
+  };
+
+  /* ---------- mensagens ---------- */
+
+  function mensagemErro(e) {
+    var m = (e && e.message) || String(e);
+    if (/failed to fetch|networkerror|load failed/i.test(m)) return 'Sem conexão com a internet. Tente de novo.';
+    if (/invalid login credentials/i.test(m)) return 'E-mail ou senha incorretos.';
+    if (/supabase-indisponivel/.test(m)) return 'Não consegui carregar o serviço de dados. Verifique a internet e recarregue a página.';
+    return m;
+  }
+
+  function aviso(texto) {
+    var el = $('#aviso');
+    if (!el) return;
+    el.textContent = texto;
+    el.className = 'aviso visivel';
+    clearTimeout(avisoTimer);
+    avisoTimer = setTimeout(function () { el.className = 'aviso'; }, 3200);
+  }
+
+  function perguntar(titulo, texto, botoes) {
+    return new Promise(function (resolve) {
+      var d = $('#dlg');
+      d.innerHTML = '<form method="dialog"><h2>' + esc(titulo) + '</h2><p>' + esc(texto) + '</p><div class="dlg-botoes">' +
+        botoes.map(function (b) {
+          return '<button value="' + esc(b.valor) + '" class="botao ' + (b.classe || 'secundario') + '">' + esc(b.rotulo) + '</button>';
+        }).join('') + '</div></form>';
+      d.returnValue = '';
+      d.onclose = function () { resolve(d.returnValue || 'cancelar'); };
+      d.showModal();
+    });
+  }
+
+  /* ---------- login ---------- */
+
+  function telaLogin() {
+    raiz.innerHTML =
+      '<main class="login"><div class="login-caixa">' +
+      '<h1>Finanças</h1><p class="suave">Entre com o e-mail e a senha que você criou.</p>' +
+      '<form id="form-login" novalidate>' +
+      '<label for="login-email">E-mail</label>' +
+      '<input id="login-email" type="email" autocomplete="username" inputmode="email" required>' +
+      '<label for="login-senha">Senha</label>' +
+      '<input id="login-senha" type="password" autocomplete="current-password" required>' +
+      '<p id="login-erro" class="erro" role="alert"></p>' +
+      '<button type="submit" class="botao">Entrar</button>' +
+      '</form></div></main><div id="aviso" class="aviso" role="status" aria-live="polite"></div>';
+
+    $('#form-login').addEventListener('submit', async function (ev) {
+      ev.preventDefault();
+      var email = $('#login-email').value.trim();
+      var senha = $('#login-senha').value;
+      var erro = $('#login-erro');
+      var botao = $('#form-login button');
+      erro.textContent = '';
+      if (!email || !senha) { erro.textContent = 'Preencha o e-mail e a senha.'; return; }
+      botao.disabled = true;
+      botao.textContent = 'Entrando…';
+      try {
+        var s = await B.entrar(email, senha);
+        estado.usuario = s.user;
+        await abrirApp();
+      } catch (e) {
+        erro.textContent = mensagemErro(e);
+        botao.disabled = false;
+        botao.textContent = 'Entrar';
+      }
+    });
+  }
+
+  /* ---------- estrutura principal ---------- */
+
+  function desenharShell() {
+    raiz.innerHTML =
+      '<div class="app"><main id="tela"></main>' +
+      '<nav class="nav" aria-label="Navegação principal">' +
+      '<button type="button" class="nav-item" data-acao="aba" data-aba="inicio">' + ICO.casa + 'Início</button>' +
+      '<button type="button" class="nav-item" data-acao="aba" data-aba="lancamentos">' + ICO.lista + 'Lançamentos</button>' +
+      '<button type="button" class="fab" data-acao="novo" aria-label="Novo lançamento">' + ICO.mais + '</button>' +
+      '<button type="button" class="nav-item" data-acao="aba" data-aba="mais">' + ICO.menu + 'Mais</button>' +
+      '</nav></div><div id="folha"></div><dialog id="dlg"></dialog>' +
+      '<div id="aviso" class="aviso" role="status" aria-live="polite"></div>';
+  }
+
+  async function abrirApp() {
+    desenharShell();
+    estado.carregando = true;
+    estado.erro = '';
+    desenharTela();
+    try {
+      estado.cats = await B.categorias();
+      estado.regras = await B.regras();
+      await carregarMes();
+    } catch (e) {
+      estado.erro = mensagemErro(e);
+    }
+    estado.carregando = false;
+    desenharTela();
+  }
+
+  async function carregarMes() {
+    var meu = ++tokenCarga;
+    var ant = U.somarMeses(estado.mes, -1);
+    var dados = await B.lancamentos([estado.mes, ant]);
+    if (meu !== tokenCarga) return; // chegou resposta velha: ignora
+    estado.lancs = dados.filter(function (l) { return l.mes_competencia === estado.mes; });
+    estado.anterior = dados.filter(function (l) { return l.mes_competencia === ant; });
+  }
+
+  async function recarregar() {
+    estado.carregando = true;
+    estado.erro = '';
+    desenharTela();
+    try { await carregarMes(); } catch (e) { estado.erro = mensagemErro(e); }
+    estado.carregando = false;
+    desenharTela();
+  }
+
+  function catNome(id) {
+    var c = estado.cats.filter(function (x) { return x.id === id; })[0];
+    return c ? c.nome : 'Sem categoria';
+  }
+
+  /* ---------- telas ---------- */
+
+  function cabecalhoMes(titulo) {
+    return '<header class="topo"><div><div class="suave pequeno">' + esc(titulo) + '</div>' +
+      '<h1 class="titulo-mes">' + esc(capitalizar(U.nomeDoMes(estado.mes))) + '</h1></div>' +
+      '<div class="topo-botoes">' +
+      '<button type="button" class="redondo" data-acao="mes-ant" aria-label="Mês anterior">' + ICO.esq + '</button>' +
+      '<button type="button" class="redondo" data-acao="mes-prox" aria-label="Próximo mês">' + ICO.dir + '</button>' +
+      '</div></header>';
+  }
+
+  function textoVariacao(v, tipo) {
+    if (v === null) return estado.anterior.length ? '' : 'Sem dados do mês anterior';
+    var mes = U.soNomeDoMes(U.somarMeses(estado.mes, -1));
+    if (v === 0) return 'Igual a ' + mes;
+    return Math.abs(v) + '% ' + (v > 0 ? 'a mais' : 'a menos') + ' que em ' + mes;
+  }
+
+  function lembreteBackup() {
+    if (estado.ocultarLembrete || !estado.lancs.length) return '';
+    var ultimo = null;
+    try { ultimo = localStorage.getItem('financas-ultimo-backup'); } catch (e) { ultimo = null; }
+    if (ultimo) {
+      var dias = (Date.now() - new Date(ultimo).getTime()) / 86400000;
+      if (dias < 30) return '';
+    }
+    return '<section class="lembrete"><div><strong>Hora de um backup</strong><br><span class="pequeno">Salve uma cópia dos seus dados em um arquivo. Leva 5 segundos.</span></div>' +
+      '<div class="lembrete-botoes"><button type="button" class="botao pequeno-botao" data-acao="backup">Fazer backup</button>' +
+      '<button type="button" class="botao secundario pequeno-botao" data-acao="ocultar-lembrete">Agora não</button></div></section>';
+  }
+
+  function telaInicio() {
+    var r = U.resumo(estado.lancs, estado.anterior);
+    var html = cabecalhoMes('Resumo do mês');
+
+    html += '<section class="hero"><div><div class="hero-suave">Saldo do mês</div>' +
+      '<div class="hero-valor">' + esc(U.formatarBRL(r.saldo)) + '</div></div>';
+    if (r.comprometido !== null) {
+      html += '<div><div class="hero-linha"><span class="hero-suave">Renda comprometida</span><strong>' + r.comprometido + '%</strong></div>' +
+        '<div class="trilha-hero" aria-hidden="true"><div class="barra-hero" style="width:' + Math.min(100, r.comprometido) + '%"></div></div></div>';
+    } else {
+      html += '<div class="hero-suave">Lance uma receita para ver quanto da renda está comprometida.</div>';
+    }
+    html += '</section>';
+
+    html += '<div class="duas-colunas">' +
+      '<section class="cartao"><div class="suave pequeno">Receitas</div><div class="valor-medio positivo">+ ' + esc(U.formatarBRL(r.receitas)) + '</div>' +
+      '<div class="suave mini">' + esc(textoVariacao(r.variacaoReceitas, 'receita')) + '</div></section>' +
+      '<section class="cartao"><div class="suave pequeno">Despesas</div><div class="valor-medio negativo">− ' + esc(U.formatarBRL(r.despesas)) + '</div>' +
+      '<div class="suave mini">' + esc(textoVariacao(r.variacaoDespesas, 'despesa')) + '</div></section></div>';
+
+    html += lembreteBackup();
+
+    html += '<section class="cartao"><h2 class="sub">Principais categorias</h2>';
+    if (!r.porCategoria.length) {
+      html += '<p class="suave">Nenhuma despesa neste mês ainda. Toque no + para lançar.</p>';
+    } else {
+      var maior = r.porCategoria[0].total || 1;
+      html += r.porCategoria.slice(0, 6).map(function (c) {
+        return '<div class="cat-linha"><div class="cat-topo"><span>' + esc(catNome(c.categoria_id)) + '</span><strong>' + esc(U.formatarBRL(c.total)) + '</strong></div>' +
+          '<div class="trilha" aria-hidden="true"><div class="barra" style="width:' + Math.max(3, Math.round((c.total / maior) * 100)) + '%"></div></div></div>';
+      }).join('');
+    }
+    html += '</section>';
+
+    if (estado.lancs.length) {
+      html += '<section class="cartao"><div class="topo-secao"><h2 class="sub">Últimos lançamentos</h2>' +
+        '<button type="button" class="link" data-acao="aba" data-aba="lancamentos">Ver todos</button></div>' +
+        '<div class="lista">' + estado.lancs.slice(0, 5).map(itemLancamento).join('') + '</div></section>';
+    }
+    return html;
+  }
+
+  function itemLancamento(l) {
+    var sub = catNome(l.categoria_id) + ' · ' + U.dataCurta(l.data);
+    if (l.parcelas_total > 1) sub += ' · parcela ' + l.parcela_numero + '/' + l.parcelas_total;
+    var sinal = l.tipo === 'receita' ? '+ ' : '− ';
+    return '<button type="button" class="item" data-acao="editar" data-id="' + esc(l.id) + '">' +
+      '<span class="item-esq"><span class="item-desc">' + esc(l.descricao) + '</span><span class="item-sub">' + esc(sub) + '</span></span>' +
+      '<span class="item-valor ' + (l.tipo === 'receita' ? 'positivo' : 'negativo') + '">' + sinal + esc(U.formatarBRL(l.valor)) + '</span></button>';
+  }
+
+  function listaFiltrada() {
+    var termo = U.semAcento(estado.busca).trim();
+    return estado.lancs.filter(function (l) {
+      if (!termo) return true;
+      return U.semAcento(l.descricao).indexOf(termo) !== -1 || U.semAcento(catNome(l.categoria_id)).indexOf(termo) !== -1;
+    });
+  }
+
+  function htmlLista() {
+    var lista = listaFiltrada();
+    if (!estado.lancs.length) return '<p class="vazio">Nenhum lançamento neste mês. Toque no + para começar.</p>';
+    if (!lista.length) return '<p class="vazio">Nada encontrado para essa busca.</p>';
+    return '<div class="lista cartao">' + lista.map(itemLancamento).join('') + '</div>';
+  }
+
+  function telaLancamentos() {
+    return cabecalhoMes('Histórico') +
+      '<div><label for="busca" class="so-leitor">Buscar lançamento</label>' +
+      '<input id="busca" type="search" placeholder="Buscar por descrição ou categoria" value="' + esc(estado.busca) + '"></div>' +
+      '<div id="lista">' + htmlLista() + '</div>';
+  }
+
+  function telaMais() {
+    var ultimo = '';
+    try { ultimo = localStorage.getItem('financas-ultimo-backup') || ''; } catch (e) { ultimo = ''; }
+    var textoBackup = ultimo ? 'Último backup: ' + new Date(ultimo).toLocaleDateString('pt-BR') : 'Você ainda não fez nenhum backup neste aparelho.';
+    return '<header class="topo"><div><div class="suave pequeno">Conta e dados</div><h1 class="titulo-mes">Mais</h1></div></header>' +
+      '<section class="cartao"><h2 class="sub">Conectado como</h2><p>' + esc(estado.usuario ? estado.usuario.email : '') + '</p></section>' +
+      '<section class="cartao"><h2 class="sub">Backup dos dados</h2>' +
+      '<p class="suave">Baixa um arquivo com todos os seus dados. Guarde no Google Drive ou no e-mail.</p>' +
+      '<p class="suave pequeno">' + esc(textoBackup) + '</p>' +
+      '<button type="button" class="botao" data-acao="backup">Baixar backup (.json)</button></section>' +
+      '<section class="cartao"><button type="button" class="botao secundario" data-acao="sair">Sair da conta</button></section>' +
+      '<p class="suave mini centro">Versão 3a · cartões, acertos e orçamento chegam nas próximas etapas.</p>';
+  }
+
+  function desenharTela() {
+    var tela = $('#tela');
+    if (!tela) return;
+    document.querySelectorAll('.nav-item').forEach(function (b) {
+      var ativo = b.getAttribute('data-aba') === estado.aba;
+      b.classList.toggle('ativo', ativo);
+      if (ativo) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    });
+
+    if (estado.carregando) { tela.innerHTML = '<p class="vazio" role="status">Carregando…</p>'; return; }
+    if (estado.erro) {
+      tela.innerHTML = '<div class="cartao"><p class="erro" role="alert">' + esc(estado.erro) + '</p>' +
+        '<button type="button" class="botao" data-acao="tentar-de-novo">Tentar de novo</button></div>';
+      return;
+    }
+    if (estado.aba === 'lancamentos') tela.innerHTML = telaLancamentos();
+    else if (estado.aba === 'mais') tela.innerHTML = telaMais();
+    else tela.innerHTML = telaInicio();
+
+    var busca = $('#busca');
+    if (busca) {
+      busca.addEventListener('input', function () {
+        estado.busca = busca.value;
+        $('#lista').innerHTML = htmlLista();
+      });
+    }
+  }
+
+  /* ---------- folha de lançamento (novo e editar) ---------- */
+
+  var PARCELAS_RAPIDAS = [1, 2, 3, 6, 10];
+
+  function abrirFolha(lanc) {
+    var editando = !!lanc;
+    var hoje = U.hojeISO();
+    estado.form = {
+      modo: editando ? 'editar' : 'novo',
+      lanc: lanc || null,
+      tipo: editando ? lanc.tipo : 'despesa',
+      parcelas: 1,
+      data: editando ? lanc.data : hoje,
+      catId: editando ? lanc.categoria_id : null,
+      sugeridaId: null,
+      dirty: { desc: editando, valor: editando, cat: editando, data: editando, parc: false }
+    };
+    var f = estado.form;
+
+    var freq = editando ? [] : U.frequentes(estado.lancs.concat(estado.anterior));
+    var html =
+      '<div class="folha-fundo" data-acao="fechar-folha"></div>' +
+      '<section class="folha" role="dialog" aria-modal="true" aria-labelledby="tit-folha">' +
+      '<header class="folha-topo"><button type="button" class="redondo" data-acao="fechar-folha" aria-label="Fechar">' + ICO.fechar + '</button>' +
+      '<h2 id="tit-folha">' + (editando ? 'Editar lançamento' : 'Novo lançamento') + '</h2></header>' +
+      '<div class="segmento" role="group" aria-label="Tipo">' +
+      '<button type="button" class="seg" data-tipo="despesa">Despesa</button>' +
+      '<button type="button" class="seg" data-tipo="receita">Receita</button></div>';
+
+    if (!editando) {
+      html += '<div><label for="f-texto">Escreva como você falaria</label>' +
+        '<input id="f-texto" type="text" autocomplete="off" placeholder="ex.: mercado 87,50">' +
+        '<p class="suave mini">O app separa descrição e valor sozinho. Dica: escreva "3x" para parcelar e "ontem" para mudar a data.</p></div>';
+      if (freq.length) {
+        html += '<div><div class="suave pequeno rotulo">Gastos frequentes</div><div class="chips">' +
+          freq.map(function (x, i) {
+            return '<button type="button" class="chip" data-freq="' + i + '">' + esc(x.descricao) + '</button>';
+          }).join('') + '</div></div>';
+      }
+    } else if (lanc.parcelas_total > 1) {
+      html += '<p class="aviso-parcela">Parcela ' + lanc.parcela_numero + ' de ' + lanc.parcelas_total + '. As alterações valem só para esta parcela.</p>';
+    }
+
+    html += '<section class="cartao form-campos">' +
+      '<div><label for="f-desc">Descrição</label><input id="f-desc" type="text" autocomplete="off"></div>' +
+      '<div><label for="f-valor">' + (editando ? 'Valor (R$)' : 'Valor total (R$)') + '</label><input id="f-valor" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00"></div>' +
+      '<div><label for="f-cat">Categoria</label><select id="f-cat"></select><p id="f-dica" class="suave mini"></p></div>' +
+      '<div><div class="suave pequeno rotulo">Data</div><div class="chips" id="f-datachips"></div>' +
+      '<label for="f-data" class="so-leitor">Escolher outra data</label><input id="f-data" type="date"></div>';
+    if (!editando) {
+      html += '<div><div class="suave pequeno rotulo">Parcelas</div><div class="chips" id="f-parcelas"></div><p id="f-previa" class="previa" aria-live="polite"></p></div>';
+    }
+    html += '</section><p id="f-erro" class="erro" role="alert"></p>' +
+      '<div class="folha-rodape">' +
+      (editando ? '<button type="button" class="botao perigo" id="f-excluir">Excluir</button>' : '') +
+      '<button type="button" class="botao" id="f-salvar">' + (editando ? 'Salvar alterações' : 'Salvar') + '</button></div></section>';
+
+    $('#folha').innerHTML = html;
+    document.body.classList.add('folha-aberta');
+
+    if (editando) {
+      $('#f-desc').value = lanc.descricao;
+      $('#f-valor').value = U.formatarNumero(lanc.valor);
+    }
+    $('#f-data').value = f.data;
+    pintarTipo();
+    pintarCategorias();
+    pintarDatas();
+    pintarParcelas();
+    atualizarPrevia();
+
+    var folha = $('#folha');
+    $('#f-salvar').addEventListener('click', salvarForm);
+    if (editando) $('#f-excluir').addEventListener('click', excluirForm);
+
+    folha.querySelectorAll('.seg').forEach(function (b) {
+      b.addEventListener('click', function () {
+        f.tipo = b.getAttribute('data-tipo');
+        f.dirty.cat = false;
+        f.catId = null;
+        pintarTipo();
+        pintarCategorias();
+      });
+    });
+
+    if (!editando) {
+      $('#f-texto').addEventListener('input', aoDigitarTexto);
+      folha.querySelectorAll('[data-freq]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var item = freq[Number(b.getAttribute('data-freq'))];
+          var campo = $('#f-texto');
+          campo.value = item.descricao + ' ' + U.formatarNumero(item.valor);
+          aoDigitarTexto();
+          campo.focus();
+        });
+      });
+      $('#f-parcelas').addEventListener('click', function (ev) {
+        var b = ev.target.closest('[data-p]');
+        if (!b) return;
+        f.parcelas = Number(b.getAttribute('data-p'));
+        f.dirty.parc = true;
+        pintarParcelas();
+        atualizarPrevia();
+      });
+      $('#f-texto').focus();
+    } else {
+      $('#f-desc').focus();
+    }
+
+    $('#f-desc').addEventListener('input', function () {
+      f.dirty.desc = true;
+      atualizarSugestao();
+    });
+    $('#f-valor').addEventListener('input', function () {
+      f.dirty.valor = true;
+      atualizarPrevia();
+    });
+    $('#f-cat').addEventListener('change', function () {
+      f.dirty.cat = true;
+      f.catId = $('#f-cat').value || null;
+      $('#f-dica').textContent = '';
+    });
+    $('#f-data').addEventListener('change', function () {
+      if (U.dataValida($('#f-data').value)) {
+        f.data = $('#f-data').value;
+        f.dirty.data = true;
+        pintarDatas();
+      }
+    });
+    $('#f-datachips').addEventListener('click', function (ev) {
+      var b = ev.target.closest('[data-dias]');
+      if (!b) return;
+      f.data = U.somarDias(U.hojeISO(), Number(b.getAttribute('data-dias')));
+      f.dirty.data = true;
+      $('#f-data').value = f.data;
+      pintarDatas();
+    });
+  }
+
+  function fecharFolha() {
+    $('#folha').innerHTML = '';
+    document.body.classList.remove('folha-aberta');
+    estado.form = null;
+  }
+
+  function pintarTipo() {
+    var f = estado.form;
+    document.querySelectorAll('#folha .seg').forEach(function (b) {
+      b.setAttribute('aria-pressed', b.getAttribute('data-tipo') === f.tipo ? 'true' : 'false');
+    });
+  }
+
+  function pintarCategorias() {
+    var f = estado.form;
+    var sel = $('#f-cat');
+    var lista = estado.cats.filter(function (c) { return c.tipo === f.tipo; });
+    var escolhida = f.catId;
+    if (!escolhida || !lista.some(function (c) { return c.id === escolhida; })) {
+      escolhida = U.categoriaPadrao(f.tipo, estado.cats);
+    }
+    sel.innerHTML = lista.map(function (c) {
+      return '<option value="' + esc(c.id) + '">' + esc(c.nome) + '</option>';
+    }).join('');
+    sel.value = escolhida || '';
+    if (!f.dirty.cat) atualizarSugestao();
+  }
+
+  function atualizarSugestao() {
+    var f = estado.form;
+    if (f.dirty.cat) return;
+    var desc = $('#f-desc').value;
+    var id = U.sugerirCategoria(desc, f.tipo, estado.cats, estado.regras);
+    var dica = $('#f-dica');
+    if (id) {
+      $('#f-cat').value = id;
+      f.catId = id;
+      f.sugeridaId = id;
+      dica.textContent = 'Categoria escolhida automaticamente. Pode trocar.';
+    } else {
+      var padrao = U.categoriaPadrao(f.tipo, estado.cats);
+      $('#f-cat').value = padrao || '';
+      f.catId = padrao;
+      f.sugeridaId = null;
+      dica.textContent = desc.trim() ? 'Não reconheci essa descrição. Confira a categoria.' : '';
+    }
+  }
+
+  function pintarDatas() {
+    var f = estado.form;
+    var hoje = U.hojeISO();
+    var opcoes = [['Hoje', 0], ['Ontem', -1], ['Anteontem', -2]];
+    $('#f-datachips').innerHTML = opcoes.map(function (o) {
+      var ativo = f.data === U.somarDias(hoje, o[1]);
+      return '<button type="button" class="chip" data-dias="' + o[1] + '" aria-pressed="' + ativo + '">' + o[0] + '</button>';
+    }).join('');
+  }
+
+  function pintarParcelas() {
+    var f = estado.form;
+    var caixa = $('#f-parcelas');
+    if (!caixa) return;
+    var lista = PARCELAS_RAPIDAS.slice();
+    if (lista.indexOf(f.parcelas) === -1) lista.push(f.parcelas);
+    lista.sort(function (a, b) { return a - b; });
+    caixa.innerHTML = lista.map(function (n) {
+      return '<button type="button" class="chip" data-p="' + n + '" aria-pressed="' + (f.parcelas === n) + '">' + (n === 1 ? 'À vista' : n + 'x') + '</button>';
+    }).join('');
+  }
+
+  function atualizarPrevia() {
+    var f = estado.form;
+    var el = $('#f-previa');
+    if (!el) return;
+    var v = U.lerValor($('#f-valor').value);
+    if (f.parcelas > 1 && v > 0) {
+      var p = U.dividirParcelas(v, f.parcelas);
+      el.textContent = f.parcelas + 'x de ' + U.formatarBRL(p[p.length - 1]) + (p[0] !== p[p.length - 1] ? ' (a primeira de ' + U.formatarBRL(p[0]) + ')' : '');
+    } else {
+      el.textContent = '';
+    }
+  }
+
+  function aoDigitarTexto() {
+    var f = estado.form;
+    var r = U.interpretarTexto($('#f-texto').value);
+    if (!f.dirty.desc) $('#f-desc').value = r.descricao;
+    if (!f.dirty.valor) $('#f-valor').value = r.valor ? U.formatarNumero(r.valor) : '';
+    if (!f.dirty.parc) {
+      f.parcelas = r.parcelas || 1;
+      pintarParcelas();
+    }
+    if (!f.dirty.data) {
+      var d = U.dataRelativa(r.data, U.hojeISO());
+      f.data = d || U.hojeISO();
+      $('#f-data').value = f.data;
+      pintarDatas();
+    }
+    atualizarSugestao();
+    atualizarPrevia();
+  }
+
+  function uuid() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
+      var r = Math.random() * 16 | 0;
+      return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+    });
+  }
+
+  function lerForm() {
+    var f = estado.form;
+    var desc = $('#f-desc').value.trim();
+    var valor = U.lerValor($('#f-valor').value);
+    var data = $('#f-data').value;
+    if (!desc) return { erro: 'Escreva uma descrição.' };
+    if (!(valor > 0)) return { erro: 'Informe um valor maior que zero.' };
+    if (!U.dataValida(data)) return { erro: 'Escolha uma data válida.' };
+    return { desc: desc, valor: valor, data: data, catId: $('#f-cat').value || null };
+  }
+
+  async function salvarForm() {
+    var f = estado.form;
+    var dados = lerForm();
+    var erro = $('#f-erro');
+    erro.textContent = '';
+    if (dados.erro) { erro.textContent = dados.erro; return; }
+
+    var botao = $('#f-salvar');
+    botao.disabled = true;
+    botao.textContent = 'Salvando…';
+    try {
+      if (f.modo === 'editar') {
+        await B.atualizar(f.lanc.id, {
+          tipo: f.tipo, descricao: dados.desc, valor: dados.valor, data: dados.data,
+          mes_competencia: U.primeiroDiaDoMes(dados.data), categoria_id: dados.catId
+        });
+      } else {
+        var n = f.parcelas;
+        var valores = U.dividirParcelas(dados.valor, n);
+        var grupo = n > 1 ? uuid() : null;
+        var linhas = valores.map(function (v, i) {
+          var dt = U.somarMeses(dados.data, i);
+          return {
+            tipo: f.tipo, descricao: dados.desc, valor: v, data: dt,
+            mes_competencia: U.primeiroDiaDoMes(dt), categoria_id: dados.catId,
+            parcela_numero: i + 1, parcelas_total: n, grupo_parcelas: grupo
+          };
+        });
+        await B.inserir(linhas);
+      }
+      await aprender(dados);
+      estado.mes = U.primeiroDiaDoMes(dados.data);
+      fecharFolha();
+      await recarregar();
+      aviso(f.modo === 'editar' ? 'Alterações salvas' : 'Lançamento salvo');
+    } catch (e) {
+      erro.textContent = mensagemErro(e);
+      botao.disabled = false;
+      botao.textContent = f.modo === 'editar' ? 'Salvar alterações' : 'Salvar';
+    }
+  }
+
+  // Se você trocou a categoria sugerida, o app lembra para a próxima vez.
+  async function aprender(dados) {
+    var f = estado.form;
+    if (!f || !f.dirty.cat || !dados.catId || dados.catId === f.sugeridaId) return;
+    var palavra = U.palavraChave(dados.desc);
+    if (!palavra) return;
+    try {
+      await B.salvarRegra(palavra, dados.catId);
+      var existente = estado.regras.filter(function (r) { return r.palavra === palavra; })[0];
+      if (existente) existente.categoria_id = dados.catId;
+      else estado.regras.push({ palavra: palavra, categoria_id: dados.catId });
+    } catch (e) { /* aprender é um extra: se falhar, o lançamento continua salvo */ }
+  }
+
+  async function excluirForm() {
+    var f = estado.form;
+    var l = f.lanc;
+    var erro = $('#f-erro');
+    var escolha;
+    if (l.parcelas_total > 1 && l.grupo_parcelas) {
+      escolha = await perguntar('Excluir parcelas', 'Esta compra tem ' + l.parcelas_total + ' parcelas. O que você quer excluir?', [
+        { rotulo: 'Só esta parcela', valor: 'uma', classe: 'secundario' },
+        { rotulo: 'Todas as parcelas', valor: 'todas', classe: 'perigo' },
+        { rotulo: 'Cancelar', valor: 'cancelar', classe: 'secundario' }
+      ]);
+    } else {
+      escolha = await perguntar('Excluir lançamento', 'Excluir "' + l.descricao + '"? Isso não pode ser desfeito.', [
+        { rotulo: 'Excluir', valor: 'uma', classe: 'perigo' },
+        { rotulo: 'Cancelar', valor: 'cancelar', classe: 'secundario' }
+      ]);
+    }
+    if (escolha === 'cancelar') return;
+    try {
+      if (escolha === 'todas') await B.excluir('grupo_parcelas', l.grupo_parcelas);
+      else await B.excluir('id', l.id);
+      fecharFolha();
+      await recarregar();
+      aviso(escolha === 'todas' ? 'Parcelas excluídas' : 'Lançamento excluído');
+    } catch (e) {
+      erro.textContent = mensagemErro(e);
+    }
+  }
+
+  /* ---------- backup ---------- */
+
+  async function fazerBackup() {
+    try {
+      var dados = await B.backup();
+      var blob = new Blob([JSON.stringify(dados, null, 2)], { type: 'application/json' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = 'backup-financas-' + U.hojeISO() + '.json';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+      try { localStorage.setItem('financas-ultimo-backup', new Date().toISOString()); } catch (e) { /* sem armazenamento: tudo bem */ }
+      aviso('Backup baixado');
+      desenharTela();
+    } catch (e) {
+      aviso('Não consegui gerar o backup: ' + mensagemErro(e));
+    }
+  }
+
+  /* ---------- cliques ---------- */
+
+  document.addEventListener('click', async function (ev) {
+    var alvo = ev.target.closest('[data-acao]');
+    if (!alvo) return;
+    var acao = alvo.getAttribute('data-acao');
+
+    if (acao === 'aba') { estado.aba = alvo.getAttribute('data-aba'); desenharTela(); }
+    else if (acao === 'mes-ant' || acao === 'mes-prox') {
+      estado.mes = U.somarMeses(estado.mes, acao === 'mes-ant' ? -1 : 1);
+      await recarregar();
+    }
+    else if (acao === 'novo') abrirFolha(null);
+    else if (acao === 'editar') {
+      var l = estado.lancs.filter(function (x) { return x.id === alvo.getAttribute('data-id'); })[0];
+      if (l) abrirFolha(l);
+    }
+    else if (acao === 'fechar-folha') fecharFolha();
+    else if (acao === 'tentar-de-novo') {
+      if (!estado.cats.length) await abrirApp(); else await recarregar();
+    }
+    else if (acao === 'backup') await fazerBackup();
+    else if (acao === 'ocultar-lembrete') { estado.ocultarLembrete = true; desenharTela(); }
+    else if (acao === 'sair') {
+      try { await B.sair(); } catch (e) { /* sai mesmo assim */ }
+      estado.usuario = null;
+      estado.lancs = [];
+      estado.anterior = [];
+      estado.aba = 'inicio';
+      telaLogin();
+    }
+  });
+
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape' && estado.form && !$('#dlg').open) fecharFolha();
+  });
+
+  /* ---------- início ---------- */
+
+  async function iniciar() {
+    try {
+      B.iniciar();
+    } catch (e) {
+      raiz.innerHTML = '<main class="login"><div class="login-caixa"><h1>Finanças</h1><p class="erro" role="alert">' + esc(mensagemErro(e)) + '</p></div></main>';
+      return;
+    }
+    try {
+      var s = await B.sessao();
+      if (s) { estado.usuario = s.user; await abrirApp(); }
+      else telaLogin();
+    } catch (e) {
+      telaLogin();
+    }
+    if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+      navigator.serviceWorker.register('./service-worker.js').catch(function () { /* app funciona sem isso */ });
+    }
+  }
+
+  iniciar();
+})();
