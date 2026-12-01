@@ -294,3 +294,4 @@ dialog p { color: var(--suave); margin-bottom: 16px; }
 .resumo-ok .valor-medio { color: var(--acento); }
 .aviso-cor { color: var(--perigo); }
 .link-conta { align-self: center; }
+.links-fim { display: flex; justify-content: center; gap: 24px; flex-wrap: wrap; }

@@ -96,6 +96,26 @@
     )) || [];
   }
 
+  /* ---------- contas fixas (recorrentes) ---------- */
+
+  async function recorrentes() {
+    return (await ok(sb.from('recorrentes').select('*').order('descricao', { ascending: true }))) || [];
+  }
+
+  async function inserirRecorrente(r) {
+    var d = await ok(sb.from('recorrentes').insert([r]).select());
+    return d[0];
+  }
+
+  async function atualizarRecorrente(id, campos) {
+    await ok(sb.from('recorrentes').update(campos).eq('id', id));
+  }
+
+  // Lançamentos que vieram de contas fixas (para saber o que já foi lançado em cada mês).
+  async function lancamentosRecorrentes() {
+    return (await ok(sb.from('lancamentos').select('*').not('recorrente_id', 'is', null))) || [];
+  }
+
   /* ---------- pessoas e cartões ---------- */
 
   async function pessoas() {
@@ -153,6 +173,8 @@
     categorias: categorias, regras: regras, salvarRegra: salvarRegra,
     lancamentos: lancamentos, inserir: inserir, atualizar: atualizar, excluir: excluir,
     lancamentosRelacionados: lancamentosRelacionados,
+    recorrentes: recorrentes, inserirRecorrente: inserirRecorrente, atualizarRecorrente: atualizarRecorrente,
+    lancamentosRecorrentes: lancamentosRecorrentes,
     pessoas: pessoas, inserirPessoa: inserirPessoa,
     cartoes: cartoes, inserirCartao: inserirCartao, atualizarCartao: atualizarCartao,
     acertos: acertos, inserirAcerto: inserirAcerto, excluirAcerto: excluirAcerto,

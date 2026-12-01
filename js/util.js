@@ -442,7 +442,30 @@
     return { texto: resto, cartao_id: cartaoId, pessoa_id: pessoaId };
   }
 
+
+  // Contas fixas: o que ainda falta lançar no mês (despesas) ou receber (receitas).
+  function recorrentesDoMes(recs, lancsRec, mes) {
+    var feitos = {};
+    (lancsRec || []).forEach(function (l) { if (l.recorrente_id && l.mes_competencia === mes) feitos[l.recorrente_id] = true; });
+    var gerar = [];
+    var receber = [];
+    (recs || []).forEach(function (r) {
+      if (r.ativo === false || feitos[r.id]) return;
+      if (primeiroDiaDoMes(r.inicio) > mes) return;
+      if (r.fim && mes > r.fim) return;
+      (r.tipo === 'receita' ? receber : gerar).push(r);
+    });
+    return { gerar: gerar, receber: receber };
+  }
+
+  // Data em que a conta fixa cai no mês (dia 31 em mês curto vira o último dia).
+  function dataDaRecorrente(rec, mes) {
+    var d = deISO(mes);
+    return diaNoMes(d.getFullYear(), d.getMonth(), rec.dia_do_mes);
+  }
+
   var Util = {
+    recorrentesDoMes: recorrentesDoMes, dataDaRecorrente: dataDaRecorrente,
     diaNoMes: diaNoMes, dataFatura: dataFatura, faturasDoCartao: faturasDoCartao,
     calcularAcertos: calcularAcertos, extrairCartaoPessoa: extrairCartaoPessoa,
     semAcento: semAcento, esc: esc, formatarBRL: formatarBRL, formatarNumero: formatarNumero,

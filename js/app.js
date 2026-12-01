@@ -25,9 +25,12 @@
     pessoas: [],
     cartoes: [],
     acertos: [],
-    relac: []
+    relac: [],
+    recs: [],
+    lancsRec: []
   };
   var T = null;
+  var R = null;
   var tokenCarga = 0;
   var avisoTimer = null;
 
@@ -164,7 +167,9 @@
       estado.pessoas = await B.pessoas();
       estado.cartoes = await B.cartoes();
       estado.acertos = await B.acertos();
+      estado.recs = await B.recorrentes();
       await carregarRelacionados();
+      try { await R.gerar(); } catch (e) { /* lançar contas fixas é um extra: o app abre mesmo assim */ }
       await carregarMes();
     } catch (e) {
       estado.erro = mensagemErro(e);
@@ -184,6 +189,7 @@
 
   async function carregarRelacionados() {
     estado.relac = await B.lancamentosRelacionados();
+    estado.lancsRec = await B.lancamentosRecorrentes();
   }
 
   async function recarregar() {
@@ -262,6 +268,7 @@
       '<section class="cartao"><div class="suave pequeno">Despesas</div><div class="valor-medio negativo">− ' + esc(U.formatarBRL(r.despesas)) + '</div>' +
       '<div class="suave mini">' + esc(textoVariacao(r.variacaoDespesas, 'despesa')) + '</div></section></div>';
 
+    html += R.faixaReceber();
     html += T.faixaAcertos();
     html += lembreteBackup();
 
@@ -282,7 +289,8 @@
         '<button type="button" class="link" data-acao="aba" data-aba="lancamentos">Ver todos</button></div>' +
         '<div class="lista">' + estado.lancs.slice(0, 5).map(itemLancamento).join('') + '</div></section>';
     }
-    html += '<button type="button" class="link link-conta" data-acao="aba" data-aba="mais">Conta e backup</button>';
+    html += '<div class="links-fim"><button type="button" class="link" data-acao="aba" data-aba="contas">Contas fixas</button>' +
+      '<button type="button" class="link link-conta" data-acao="aba" data-aba="mais">Conta e backup</button></div>';
     return html;
   }
 
@@ -354,6 +362,7 @@
     if (estado.aba === 'lancamentos') tela.innerHTML = telaLancamentos();
     else if (estado.aba === 'cartoes') tela.innerHTML = T.telaCartoes();
     else if (estado.aba === 'acertos') tela.innerHTML = T.telaAcertos();
+    else if (estado.aba === 'contas') tela.innerHTML = R.telaContas();
     else if (estado.aba === 'mais') tela.innerHTML = telaMais();
     else tela.innerHTML = telaInicio();
 
@@ -770,7 +779,12 @@
     var l = f.lanc;
     var erro = $('#f-erro');
     var escolha;
-    if (l.parcelas_total > 1 && l.grupo_parcelas) {
+    if (l.recorrente_id && l.mes_competencia === U.primeiroDiaDoMes(U.hojeISO())) {
+      escolha = await perguntar('Excluir conta fixa do mês', 'Este lançamento vem de uma conta fixa. Se você só excluir, ele volta a aparecer quando abrir o app. Para parar de vez, encerre a conta fixa.', [
+        { rotulo: 'Excluir e encerrar a conta fixa', valor: 'encerrar', classe: 'perigo' },
+        { rotulo: 'Cancelar', valor: 'cancelar', classe: 'secundario' }
+      ]);
+    } else if (l.parcelas_total > 1 && l.grupo_parcelas) {
       escolha = await perguntar('Excluir parcelas', 'Esta compra tem ' + l.parcelas_total + ' parcelas. O que você quer excluir?', [
         { rotulo: 'Só esta parcela', valor: 'uma', classe: 'secundario' },
         { rotulo: 'Todas as parcelas', valor: 'todas', classe: 'perigo' },
@@ -784,7 +798,12 @@
     }
     if (escolha === 'cancelar') return;
     try {
-      if (escolha === 'todas') await B.excluir('grupo_parcelas', l.grupo_parcelas);
+      if (escolha === 'encerrar') {
+        await B.atualizarRecorrente(l.recorrente_id, { fim: U.somarDias(U.primeiroDiaDoMes(U.hojeISO()), -1) });
+        estado.recs = await B.recorrentes();
+        await B.excluir('id', l.id);
+      }
+      else if (escolha === 'todas') await B.excluir('grupo_parcelas', l.grupo_parcelas);
       else await B.excluir('id', l.id);
       fecharFolha();
       await recarregar();
@@ -824,6 +843,7 @@
     var acao = alvo.getAttribute('data-acao');
 
     if (T && T.acao(acao, alvo)) return;
+    if (R && R.acao(acao, alvo)) return;
     if (acao === 'aba') { estado.aba = alvo.getAttribute('data-aba'); desenharTela(); }
     else if (acao === 'mes-ant' || acao === 'mes-prox') {
       estado.mes = U.somarMeses(estado.mes, acao === 'mes-ant' ? -1 : 1);
@@ -849,6 +869,8 @@
       estado.cartoes = [];
       estado.acertos = [];
       estado.relac = [];
+      estado.recs = [];
+      estado.lancsRec = [];
       estado.aba = 'inicio';
       telaLogin();
     }
@@ -861,11 +883,13 @@
   /* ---------- início ---------- */
 
   async function iniciar() {
-    T = window.TelasFin({
+    var ferramentas = {
       U: U, B: B, estado: estado, $: $, ICO: ICO,
-      desenharTela: desenharTela, aviso: aviso,
+      desenharTela: desenharTela, aviso: aviso, recarregar: recarregar,
       mensagemErro: mensagemErro, perguntar: perguntar, pedirTexto: pedirTexto, fecharFolha: fecharFolha
-    });
+    };
+    T = window.TelasFin(ferramentas);
+    R = window.TelasRec(ferramentas);
     try {
       B.iniciar();
     } catch (e) {
