@@ -88,8 +88,8 @@ h1, h2, p { margin: 0; }
 .nav {
   position: fixed; bottom: 0; left: 50%; transform: translateX(-50%);
   width: 100%; max-width: 560px;
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: center;
-  padding: 8px 8px calc(12px + env(safe-area-inset-bottom));
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: center;
+  padding: 8px 4px calc(12px + env(safe-area-inset-bottom));
   background: var(--cartao); border-top: 1px solid var(--borda); z-index: 10;
 }
 
@@ -265,3 +265,32 @@ dialog p { color: var(--suave); margin-bottom: 16px; }
 @media (prefers-reduced-motion: reduce) {
   .aviso { transition: none; }
 }
+
+/* ---------- etapa 3c: cartões e acertos ---------- */
+
+[hidden] { display: none !important; }
+.nav-item { font-size: 11px; }
+.badge { display: inline-block; padding: 2px 10px; border-radius: 10px; font-size: 12px; font-weight: 600; background: var(--acento); color: var(--acento-texto); white-space: nowrap; }
+.badge.neutro { background: var(--trilha); color: var(--texto); }
+.linha-sp { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.linha-nome { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.nome-cartao { font-size: 17px; font-weight: 700; }
+.cartao-topo { display: flex; flex-direction: column; gap: 4px; }
+.cartao.pilha { display: flex; flex-direction: column; gap: 12px; }
+.margem-sup { margin-top: 6px; }
+.margem-baixo { margin-bottom: 8px; }
+.barra.estourou { background: var(--perigo); }
+.fatura { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--borda); }
+.fatura-titulo { font-size: 15px; font-weight: 600; }
+.nota { background: var(--aviso-fundo); color: var(--aviso-texto); border-radius: 12px; padding: 10px 14px; font-size: 14px; }
+.faixa { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 14px 16px; border-radius: 16px; border: 1px solid var(--borda); background: var(--cartao); color: var(--texto); min-height: 56px; }
+.faixa-titulo { display: block; font-size: 13px; color: var(--suave); }
+.faixa-texto { display: block; font-size: 15px; font-weight: 600; }
+.botoes-duplos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.botao.pequeno { min-height: 44px; font-size: 14px; padding: 0 12px; }
+.botao-fixo { width: auto; flex: none; }
+.pend { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--borda); }
+.resumo-aviso .valor-medio { color: var(--perigo); }
+.resumo-ok .valor-medio { color: var(--acento); }
+.aviso-cor { color: var(--perigo); }
+.link-conta { align-self: center; }

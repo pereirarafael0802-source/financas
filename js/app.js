@@ -21,8 +21,13 @@
     carregando: false,
     erro: '',
     ocultarLembrete: false,
-    form: null
+    form: null,
+    pessoas: [],
+    cartoes: [],
+    acertos: [],
+    relac: []
   };
+  var T = null;
   var tokenCarga = 0;
   var avisoTimer = null;
 
@@ -42,7 +47,9 @@
     menu: svg('<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>'),
     esq: svg('<path d="M14.5 6l-6 6 6 6"/>', 20),
     dir: svg('<path d="M9.5 6l6 6-6 6"/>', 20),
-    fechar: svg('<path d="M6 6l12 12M18 6L6 18"/>', 20)
+    fechar: svg('<path d="M6 6l12 12M18 6L6 18"/>', 20),
+    cartao: svg('<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3 10h18M7 15h3"/>'),
+    pessoas: svg('<circle cx="9" cy="8" r="3.2"/><path d="M3 19c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><path d="M16 5.3a3 3 0 0 1 0 5.4M18 14c1.8.6 3 2.2 3 5"/>')
   };
 
   /* ---------- mensagens ---------- */
@@ -51,6 +58,7 @@
     var m = (e && e.message) || String(e);
     if (/failed to fetch|networkerror|load failed/i.test(m)) return 'Sem conexão com a internet. Tente de novo.';
     if (/invalid login credentials/i.test(m)) return 'E-mail ou senha incorretos.';
+    if (/duplicate key/i.test(m)) return 'Já existe uma pessoa com esse nome.';
     if (/supabase-indisponivel/.test(m)) return 'Não consegui carregar o serviço de dados. Verifique a internet e recarregue a página.';
     return m;
   }
@@ -74,6 +82,22 @@
       d.returnValue = '';
       d.onclose = function () { resolve(d.returnValue || 'cancelar'); };
       d.showModal();
+    });
+  }
+
+  function pedirTexto(titulo, rotulo) {
+    return new Promise(function (resolve) {
+      var d = $('#dlg');
+      d.innerHTML = '<form method="dialog"><h2>' + esc(titulo) + '</h2><label for="dlg-texto">' + esc(rotulo) + '</label>' +
+        '<input id="dlg-texto" type="text" autocomplete="off"><div class="dlg-botoes">' +
+        '<button value="ok" class="botao">Salvar</button><button value="cancelar" class="botao secundario" formnovalidate>Cancelar</button></div></form>';
+      d.returnValue = '';
+      d.onclose = function () {
+        var v = $('#dlg-texto') ? $('#dlg-texto').value.trim() : '';
+        resolve(d.returnValue === 'ok' && v ? v : null);
+      };
+      d.showModal();
+      $('#dlg-texto').focus();
     });
   }
 
@@ -123,7 +147,8 @@
       '<button type="button" class="nav-item" data-acao="aba" data-aba="inicio">' + ICO.casa + 'Início</button>' +
       '<button type="button" class="nav-item" data-acao="aba" data-aba="lancamentos">' + ICO.lista + 'Lançamentos</button>' +
       '<button type="button" class="fab" data-acao="novo" aria-label="Novo lançamento">' + ICO.mais + '</button>' +
-      '<button type="button" class="nav-item" data-acao="aba" data-aba="mais">' + ICO.menu + 'Mais</button>' +
+      '<button type="button" class="nav-item" data-acao="aba" data-aba="cartoes">' + ICO.cartao + 'Cartões</button>' +
+      '<button type="button" class="nav-item" data-acao="aba" data-aba="acertos">' + ICO.pessoas + 'Acertos</button>' +
       '</nav></div><div id="folha"></div><dialog id="dlg"></dialog>' +
       '<div id="aviso" class="aviso" role="status" aria-live="polite"></div>';
   }
@@ -136,6 +161,10 @@
     try {
       estado.cats = await B.categorias();
       estado.regras = await B.regras();
+      estado.pessoas = await B.pessoas();
+      estado.cartoes = await B.cartoes();
+      estado.acertos = await B.acertos();
+      await carregarRelacionados();
       await carregarMes();
     } catch (e) {
       estado.erro = mensagemErro(e);
@@ -153,11 +182,15 @@
     estado.anterior = dados.filter(function (l) { return l.mes_competencia === ant; });
   }
 
+  async function carregarRelacionados() {
+    estado.relac = await B.lancamentosRelacionados();
+  }
+
   async function recarregar() {
     estado.carregando = true;
     estado.erro = '';
     desenharTela();
-    try { await carregarMes(); } catch (e) { estado.erro = mensagemErro(e); }
+    try { await carregarMes(); await carregarRelacionados(); } catch (e) { estado.erro = mensagemErro(e); }
     estado.carregando = false;
     desenharTela();
   }
@@ -218,6 +251,7 @@
       '<section class="cartao"><div class="suave pequeno">Despesas</div><div class="valor-medio negativo">− ' + esc(U.formatarBRL(r.despesas)) + '</div>' +
       '<div class="suave mini">' + esc(textoVariacao(r.variacaoDespesas, 'despesa')) + '</div></section></div>';
 
+    html += T.faixaAcertos();
     html += lembreteBackup();
 
     html += '<section class="cartao"><h2 class="sub">Principais categorias</h2>';
@@ -237,12 +271,17 @@
         '<button type="button" class="link" data-acao="aba" data-aba="lancamentos">Ver todos</button></div>' +
         '<div class="lista">' + estado.lancs.slice(0, 5).map(itemLancamento).join('') + '</div></section>';
     }
+    html += '<button type="button" class="link link-conta" data-acao="aba" data-aba="mais">Conta e backup</button>';
     return html;
   }
 
   function itemLancamento(l) {
     var sub = catNome(l.categoria_id) + ' · ' + U.dataCurta(l.data);
     if (l.parcelas_total > 1) sub += ' · parcela ' + l.parcela_numero + '/' + l.parcelas_total;
+    var cartao = l.cartao_id ? estado.cartoes.filter(function (c) { return c.id === l.cartao_id; })[0] : null;
+    if (cartao) sub += ' · ' + cartao.nome;
+    var pessoa = l.pessoa_id ? estado.pessoas.filter(function (p) { return p.id === l.pessoa_id; })[0] : null;
+    if (pessoa) sub += ' · de ' + pessoa.nome;
     var sinal = l.tipo === 'receita' ? '+ ' : '− ';
     return '<button type="button" class="item" data-acao="editar" data-id="' + esc(l.id) + '">' +
       '<span class="item-esq"><span class="item-desc">' + esc(l.descricao) + '</span><span class="item-sub">' + esc(sub) + '</span></span>' +
@@ -275,14 +314,15 @@
     var ultimo = '';
     try { ultimo = localStorage.getItem('financas-ultimo-backup') || ''; } catch (e) { ultimo = ''; }
     var textoBackup = ultimo ? 'Último backup: ' + new Date(ultimo).toLocaleDateString('pt-BR') : 'Você ainda não fez nenhum backup neste aparelho.';
-    return '<header class="topo"><div><div class="suave pequeno">Conta e dados</div><h1 class="titulo-mes">Mais</h1></div></header>' +
+    return '<header class="topo"><div><div class="suave pequeno">Conta e dados</div><h1 class="titulo-mes">Conta</h1></div>' +
+      '<div class="topo-botoes"><button type="button" class="redondo" data-acao="aba" data-aba="inicio" aria-label="Voltar ao início">' + ICO.esq + '</button></div></header>' +
       '<section class="cartao"><h2 class="sub">Conectado como</h2><p>' + esc(estado.usuario ? estado.usuario.email : '') + '</p></section>' +
       '<section class="cartao"><h2 class="sub">Backup dos dados</h2>' +
       '<p class="suave">Baixa um arquivo com todos os seus dados. Guarde no Google Drive ou no e-mail.</p>' +
       '<p class="suave pequeno">' + esc(textoBackup) + '</p>' +
       '<button type="button" class="botao" data-acao="backup">Baixar backup (.json)</button></section>' +
       '<section class="cartao"><button type="button" class="botao secundario" data-acao="sair">Sair da conta</button></section>' +
-      '<p class="suave mini centro">Versão 3a · cartões, acertos e orçamento chegam nas próximas etapas.</p>';
+      '<p class="suave mini centro">Versão 3c · orçamento, relatórios e importação de faturas chegam nas próximas etapas.</p>';
   }
 
   function desenharTela() {
@@ -301,6 +341,8 @@
       return;
     }
     if (estado.aba === 'lancamentos') tela.innerHTML = telaLancamentos();
+    else if (estado.aba === 'cartoes') tela.innerHTML = T.telaCartoes();
+    else if (estado.aba === 'acertos') tela.innerHTML = T.telaAcertos();
     else if (estado.aba === 'mais') tela.innerHTML = telaMais();
     else tela.innerHTML = telaInicio();
 
@@ -328,7 +370,9 @@
       data: editando ? lanc.data : hoje,
       catId: editando ? lanc.categoria_id : null,
       sugeridaId: null,
-      dirty: { desc: editando, valor: editando, cat: editando, data: editando, parc: false }
+      cartaoId: editando ? (lanc.cartao_id || null) : null,
+      pessoaId: editando ? (lanc.pessoa_id || null) : null,
+      dirty: { desc: editando, valor: editando, cat: editando, data: editando, parc: false, cartao: editando, quem: editando }
     };
     var f = estado.form;
 
@@ -361,7 +405,8 @@
       '<div><label for="f-valor">' + (editando ? 'Valor (R$)' : 'Valor total (R$)') + '</label><input id="f-valor" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00"></div>' +
       '<div><label for="f-cat">Categoria</label><select id="f-cat"></select><p id="f-dica" class="suave mini"></p></div>' +
       '<div><div class="suave pequeno rotulo">Data</div><div class="chips" id="f-datachips"></div>' +
-      '<label for="f-data" class="so-leitor">Escolher outra data</label><input id="f-data" type="date"></div>';
+      '<label for="f-data" class="so-leitor">Escolher outra data</label><input id="f-data" type="date"></div>' +
+      '<div id="f-extra" class="form-campos"></div>';
     if (!editando) {
       html += '<div><div class="suave pequeno rotulo">Parcelas</div><div class="chips" id="f-parcelas"></div><p id="f-previa" class="previa" aria-live="polite"></p></div>';
     }
@@ -382,6 +427,7 @@
     pintarCategorias();
     pintarDatas();
     pintarParcelas();
+    pintarExtra();
     atualizarPrevia();
 
     var folha = $('#folha');
@@ -395,6 +441,7 @@
         f.catId = null;
         pintarTipo();
         pintarCategorias();
+        pintarExtra();
       });
     });
 
@@ -442,6 +489,32 @@
         pintarDatas();
       }
     });
+    $('#f-extra').addEventListener('change', function (ev) {
+      if (ev.target.id !== 'f-cartao') return;
+      f.cartaoId = ev.target.value || null;
+      f.dirty.cartao = true;
+      var c = cartaoPorId(f.cartaoId);
+      if (c && c.dono_id) { f.pessoaId = null; f.dirty.quem = true; }
+      pintarExtra();
+    });
+    $('#f-extra').addEventListener('click', async function (ev) {
+      var b = ev.target.closest('[data-quem]');
+      if (!b) return;
+      var v = b.getAttribute('data-quem');
+      f.dirty.quem = true;
+      if (v === '__nova') {
+        var nome = await pedirTexto('Nova pessoa', 'Nome');
+        if (!nome) return;
+        try {
+          var nova = await B.inserirPessoa(nome);
+          estado.pessoas = await B.pessoas();
+          f.pessoaId = nova.id;
+        } catch (e) { $('#f-erro').textContent = mensagemErro(e); }
+      } else {
+        f.pessoaId = v || null;
+      }
+      pintarExtra();
+    });
     $('#f-datachips').addEventListener('click', function (ev) {
       var b = ev.target.closest('[data-dias]');
       if (!b) return;
@@ -456,6 +529,45 @@
     $('#folha').innerHTML = '';
     document.body.classList.remove('folha-aberta');
     estado.form = null;
+  }
+
+  function cartaoPorId(id) {
+    return id ? estado.cartoes.filter(function (c) { return c.id === id; })[0] || null : null;
+  }
+
+  function cartoesAtivos() {
+    return estado.cartoes.filter(function (c) { return c.ativo !== false; });
+  }
+
+  // Campos "Cartão" e "De quem é a compra?" (só para despesas).
+  function pintarExtra() {
+    var f = estado.form;
+    var caixa = $('#f-extra');
+    if (!caixa) return;
+    if (f.tipo !== 'despesa') { f.cartaoId = null; f.pessoaId = null; caixa.innerHTML = ''; return; }
+    var lista = cartoesAtivos();
+    var atual = cartaoPorId(f.cartaoId);
+    if (atual && lista.indexOf(atual) === -1) lista.push(atual);
+    var html = '';
+    if (lista.length) {
+      html += '<div><label for="f-cartao">Cartão</label><select id="f-cartao"><option value="">Sem cartão (dinheiro, Pix, débito)</option>' +
+        lista.map(function (c) {
+          var dono = c.dono_id ? estado.pessoas.filter(function (p) { return p.id === c.dono_id; })[0] : null;
+          return '<option value="' + esc(c.id) + '">' + esc(c.nome) + (dono ? ' (de ' + esc(dono.nome) + ')' : '') + '</option>';
+        }).join('') + '</select></div>';
+    }
+    if (!(atual && atual.dono_id)) {
+      html += '<div><div class="suave pequeno rotulo">De quem é a compra?</div><div class="chips">' +
+        '<button type="button" class="chip" data-quem="" aria-pressed="' + (!f.pessoaId) + '">Minha</button>' +
+        estado.pessoas.map(function (p) {
+          return '<button type="button" class="chip" data-quem="' + esc(p.id) + '" aria-pressed="' + (f.pessoaId === p.id) + '">' + esc(p.nome) + '</button>';
+        }).join('') +
+        '<button type="button" class="chip" data-quem="__nova">+ Outra pessoa</button></div>' +
+        (f.pessoaId ? '<p class="suave mini">Essa compra não entra nas suas despesas; ela vira um acerto a receber.</p>' : '') + '</div>';
+    }
+    caixa.innerHTML = html;
+    var sel = $('#f-cartao');
+    if (sel) sel.value = f.cartaoId || '';
   }
 
   function pintarTipo() {
@@ -537,7 +649,14 @@
 
   function aoDigitarTexto() {
     var f = estado.form;
-    var r = U.interpretarTexto($('#f-texto').value);
+    var ex = U.extrairCartaoPessoa($('#f-texto').value, cartoesAtivos(), estado.pessoas);
+    var r = U.interpretarTexto(ex.texto);
+    if (f.tipo === 'despesa') {
+      var mudou = false;
+      if (!f.dirty.cartao && f.cartaoId !== ex.cartao_id) { f.cartaoId = ex.cartao_id; mudou = true; }
+      if (!f.dirty.quem && f.pessoaId !== ex.pessoa_id) { f.pessoaId = ex.pessoa_id; mudou = true; }
+      if (mudou) pintarExtra();
+    }
     if (!f.dirty.desc) $('#f-desc').value = r.descricao;
     if (!f.dirty.valor) $('#f-valor').value = r.valor ? U.formatarNumero(r.valor) : '';
     if (!f.dirty.parc) {
@@ -570,7 +689,11 @@
     if (!desc) return { erro: 'Escreva uma descrição.' };
     if (!(valor > 0)) return { erro: 'Informe um valor maior que zero.' };
     if (!U.dataValida(data)) return { erro: 'Escolha uma data válida.' };
-    return { desc: desc, valor: valor, data: data, catId: $('#f-cat').value || null };
+    var cartaoId = f.tipo === 'despesa' ? (f.cartaoId || null) : null;
+    var pessoaId = f.tipo === 'despesa' ? (f.pessoaId || null) : null;
+    var c = cartaoPorId(cartaoId);
+    if (c && c.dono_id) pessoaId = null;
+    return { desc: desc, valor: valor, data: data, catId: $('#f-cat').value || null, cartaoId: cartaoId, pessoaId: pessoaId };
   }
 
   async function salvarForm() {
@@ -587,7 +710,8 @@
       if (f.modo === 'editar') {
         await B.atualizar(f.lanc.id, {
           tipo: f.tipo, descricao: dados.desc, valor: dados.valor, data: dados.data,
-          mes_competencia: U.primeiroDiaDoMes(dados.data), categoria_id: dados.catId
+          mes_competencia: U.primeiroDiaDoMes(dados.data), categoria_id: dados.catId,
+          cartao_id: dados.cartaoId, pessoa_id: dados.pessoaId
         });
       } else {
         var n = f.parcelas;
@@ -598,7 +722,8 @@
           return {
             tipo: f.tipo, descricao: dados.desc, valor: v, data: dt,
             mes_competencia: U.primeiroDiaDoMes(dt), categoria_id: dados.catId,
-            parcela_numero: i + 1, parcelas_total: n, grupo_parcelas: grupo
+            parcela_numero: i + 1, parcelas_total: n, grupo_parcelas: grupo,
+            cartao_id: dados.cartaoId, pessoa_id: dados.pessoaId
           };
         });
         await B.inserir(linhas);
@@ -687,6 +812,7 @@
     if (!alvo) return;
     var acao = alvo.getAttribute('data-acao');
 
+    if (T && T.acao(acao, alvo)) return;
     if (acao === 'aba') { estado.aba = alvo.getAttribute('data-aba'); desenharTela(); }
     else if (acao === 'mes-ant' || acao === 'mes-prox') {
       estado.mes = U.somarMeses(estado.mes, acao === 'mes-ant' ? -1 : 1);
@@ -708,6 +834,10 @@
       estado.usuario = null;
       estado.lancs = [];
       estado.anterior = [];
+      estado.pessoas = [];
+      estado.cartoes = [];
+      estado.acertos = [];
+      estado.relac = [];
       estado.aba = 'inicio';
       telaLogin();
     }
@@ -720,6 +850,11 @@
   /* ---------- início ---------- */
 
   async function iniciar() {
+    T = window.TelasFin({
+      U: U, B: B, estado: estado, $: $, ICO: ICO,
+      desenharTela: desenharTela, aviso: aviso,
+      mensagemErro: mensagemErro, perguntar: perguntar, pedirTexto: pedirTexto, fecharFolha: fecharFolha
+    });
     try {
       B.iniciar();
     } catch (e) {

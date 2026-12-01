@@ -87,6 +87,57 @@
     await ok(sb.from('lancamentos').delete().eq(coluna, valor));
   }
 
+  // Tudo que tem cartão ou pessoa (de qualquer mês): base das faturas e dos acertos.
+  async function lancamentosRelacionados() {
+    return (await ok(
+      sb.from('lancamentos').select('*')
+        .or('cartao_id.not.is.null,pessoa_id.not.is.null')
+        .order('data', { ascending: false })
+    )) || [];
+  }
+
+  /* ---------- pessoas e cartões ---------- */
+
+  async function pessoas() {
+    return (await ok(sb.from('pessoas').select('*').order('nome', { ascending: true }))) || [];
+  }
+
+  async function inserirPessoa(nome) {
+    var d = await ok(sb.from('pessoas').insert([{ nome: nome }]).select());
+    return d[0];
+  }
+
+  async function cartoes() {
+    return (await ok(sb.from('cartoes').select('*').order('nome', { ascending: true }))) || [];
+  }
+
+  async function inserirCartao(cartao) {
+    var d = await ok(sb.from('cartoes').insert([cartao]).select());
+    return d[0];
+  }
+
+  async function atualizarCartao(id, campos) {
+    await ok(sb.from('cartoes').update(campos).eq('id', id));
+  }
+
+  /* ---------- acertos (empréstimos e pagamentos entre pessoas) ---------- */
+
+  async function acertos() {
+    return (await ok(
+      sb.from('acertos').select('*')
+        .order('data', { ascending: false })
+        .order('criado_em', { ascending: false })
+    )) || [];
+  }
+
+  async function inserirAcerto(acerto) {
+    await ok(sb.from('acertos').insert([acerto]));
+  }
+
+  async function excluirAcerto(id) {
+    await ok(sb.from('acertos').delete().eq('id', id));
+  }
+
   /* ---------- backup ---------- */
 
   async function backup() {
@@ -101,6 +152,10 @@
     iniciar: iniciar, sessao: sessao, entrar: entrar, sair: sair,
     categorias: categorias, regras: regras, salvarRegra: salvarRegra,
     lancamentos: lancamentos, inserir: inserir, atualizar: atualizar, excluir: excluir,
+    lancamentosRelacionados: lancamentosRelacionados,
+    pessoas: pessoas, inserirPessoa: inserirPessoa,
+    cartoes: cartoes, inserirCartao: inserirCartao, atualizarCartao: atualizarCartao,
+    acertos: acertos, inserirAcerto: inserirAcerto, excluirAcerto: excluirAcerto,
     backup: backup
   };
 })(window);

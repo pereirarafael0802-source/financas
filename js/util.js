@@ -283,7 +283,168 @@
       .slice(0, 4);
   }
 
+  /* ---------- cartões e faturas ---------- */
+
+  function diaNoMes(ano, mes0, dia) {
+    var d = new Date(ano, mes0, 1); // mes0 = 12 vira janeiro do ano seguinte
+    var ultimo = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    d.setDate(Math.min(dia, ultimo));
+    return paraISO(d);
+  }
+
+  // Em qual fatura cai uma compra.
+  // Regra: compra feita no dia do fechamento (ou depois) vai para a PRÓXIMA fatura.
+  function dataFatura(dataISO, fechamento, vencimento) {
+    var d = deISO(dataISO);
+    var mes = d.getMonth() + (d.getDate() >= fechamento ? 1 : 0);
+    var fecha = diaNoMes(d.getFullYear(), mes, fechamento);
+    var vence = diaNoMes(d.getFullYear(), mes + (vencimento <= fechamento ? 1 : 0), vencimento);
+    return { fecha: fecha, vence: vence };
+  }
+
+  // Faturas ainda não vencidas de um cartão seu (assume que fatura vencida já foi paga).
+  function faturasDoCartao(cartao, lancs, hoje) {
+    if (!cartao.dia_fechamento || !cartao.dia_vencimento) return { faturas: [], usado: 0 };
+    var mapa = {};
+    lancs.forEach(function (l) {
+      if (l.cartao_id !== cartao.id || l.tipo !== 'despesa') return;
+      var f = dataFatura(l.data, cartao.dia_fechamento, cartao.dia_vencimento);
+      if (f.vence < hoje) return;
+      if (!mapa[f.vence]) mapa[f.vence] = { fecha: f.fecha, vence: f.vence, total: 0, deOutros: 0, qtd: 0 };
+      var c = Math.round(Number(l.valor) * 100);
+      mapa[f.vence].total += c;
+      mapa[f.vence].qtd += 1;
+      if (l.pessoa_id) mapa[f.vence].deOutros += c;
+    });
+    var lista = Object.keys(mapa).sort().map(function (k) {
+      var x = mapa[k];
+      return { fecha: x.fecha, vence: x.vence, total: x.total / 100, deOutros: x.deOutros / 100, qtd: x.qtd, fechada: hoje >= x.fecha };
+    });
+    var usado = lista.reduce(function (s, x) { return s + Math.round(x.total * 100); }, 0) / 100;
+    return { faturas: lista, usado: usado };
+  }
+
+  /* ---------- acertos entre pessoas ---------- */
+
+  // Convenção: valor POSITIVO = a pessoa te deve; NEGATIVO = você deve a ela.
+  //  - compra dela no seu cartão (ou sem cartão)  -> ela te deve
+  //  - compra sua no cartão dela                  -> você deve a ela
+  // Parcelas de meses futuros ficam em "porVir" e só entram no saldo quando o mês chega.
+  function calcularAcertos(pessoas, cartoes, lancs, acertos, mesAtual) {
+    var cartao = {};
+    cartoes.forEach(function (c) { cartao[c.id] = c; });
+    var quitado = {};
+    acertos.forEach(function (a) { if (a.lancamento_id) quitado[a.lancamento_id] = true; });
+
+    var por = {};
+    pessoas.forEach(function (p) {
+      por[p.id] = { pessoa: p, emprestimos: 0, compras: 0, pagamentos: 0, porVir: 0, qtdPorVir: 0 };
+    });
+    var pendentes = [];
+
+    lancs.forEach(function (l) {
+      if (l.tipo !== 'despesa') return;
+      var c = l.cartao_id ? cartao[l.cartao_id] : null;
+      var pid = null;
+      var sinal = 0;
+      if (l.pessoa_id && (!c || !c.dono_id)) { pid = l.pessoa_id; sinal = 1; }
+      else if (!l.pessoa_id && c && c.dono_id) { pid = c.dono_id; sinal = -1; }
+      if (!pid || !por[pid]) return;
+      var v = sinal * Math.round(Number(l.valor) * 100);
+      if (l.mes_competencia > mesAtual) {
+        por[pid].porVir += v;
+        por[pid].qtdPorVir += 1;
+        return;
+      }
+      por[pid].compras += v;
+      if (!quitado[l.id]) pendentes.push({ lanc: l, pessoa_id: pid, direcao: sinal > 0 ? 'receber' : 'pagar' });
+    });
+
+    acertos.forEach(function (a) {
+      var p = por[a.pessoa_id];
+      if (!p) return;
+      var v = Math.round(Number(a.valor) * 100);
+      if (a.tipo === 'emprestimo_feito') p.emprestimos += v;
+      else if (a.tipo === 'emprestimo_recebido') p.emprestimos -= v;
+      else if (a.tipo === 'pagamento_recebido') p.pagamentos -= v;
+      else if (a.tipo === 'pagamento_enviado') p.pagamentos += v;
+    });
+
+    var voceDeve = 0;
+    var teDevem = 0;
+    var lista = Object.keys(por).map(function (id) {
+      var p = por[id];
+      var saldo = p.emprestimos + p.compras + p.pagamentos;
+      if (saldo < 0) voceDeve += -saldo; else teDevem += saldo;
+      return {
+        pessoa: p.pessoa, emprestimos: p.emprestimos / 100, compras: p.compras / 100,
+        pagamentos: p.pagamentos / 100, saldo: saldo / 100, porVir: p.porVir / 100, qtdPorVir: p.qtdPorVir
+      };
+    }).sort(function (a, b) { return a.pessoa.nome < b.pessoa.nome ? -1 : 1; });
+
+    pendentes.sort(function (a, b) { return a.lanc.data < b.lanc.data ? -1 : 1; });
+    return { pessoas: lista, pendentes: pendentes, voceDeve: voceDeve / 100, teDevem: teDevem / 100 };
+  }
+
+  /* ---------- "mercado 87,50 inter" / "pra amanda": acha cartão e pessoa no texto ---------- */
+
+  var LIGACAO = { no: 1, na: 1, do: 1, da: 1, de: 1, em: 1, pelo: 1, pela: 1, com: 1, meu: 1, minha: 1, pra: 1, para: 1 };
+
+  function extrairCartaoPessoa(texto, cartoes, pessoas) {
+    var orig = String(texto == null ? '' : texto).split(/\s+/).filter(Boolean);
+    var norm = orig.map(function (w) { return semAcento(w).replace(/[^a-z0-9]/g, ''); });
+    var marcado = {};
+    var cartaoId = null;
+    var pessoaId = null;
+    var cartaoToks = [];
+    var melhor = 0;
+
+    (cartoes || []).forEach(function (c) {
+      if (c.ativo === false) return;
+      var toks = palavras(c.nome).filter(function (t) { return t !== 'cartao' && t !== 'cartoes' && !LIGACAO[t]; });
+      if (!toks.length) return;
+      // cartão de outra pessoa só é reconhecido se o texto tiver a palavra "cartão"
+      if (c.dono_id && norm.indexOf('cartao') === -1) return;
+      var ok = toks.every(function (t) { return norm.indexOf(t) !== -1; });
+      if (ok && toks.length > melhor) { melhor = toks.length; cartaoId = c.id; cartaoToks = toks; }
+    });
+
+    var achado = cartaoId ? (cartoes || []).filter(function (c) { return c.id === cartaoId; })[0] : null;
+    if (cartaoId) {
+      norm.forEach(function (w, i) {
+        if (cartaoToks.indexOf(w) !== -1 || w === 'cartao' || w === 'cartoes') marcado[i] = true;
+      });
+    }
+    // "pra amanda" só vale quando o cartão NÃO é de outra pessoa (compra sua no cartão da mãe é sua)
+    if (!achado || !achado.dono_id) {
+      (pessoas || []).forEach(function (p) {
+        if (pessoaId) return;
+        var tok = palavras(p.nome)[0];
+        if (!tok) return;
+        for (var i = 1; i < norm.length; i++) {
+          if (norm[i] === tok && (norm[i - 1] === 'pra' || norm[i - 1] === 'para')) {
+            pessoaId = p.id;
+            marcado[i] = true;
+            break;
+          }
+        }
+      });
+    }
+
+    // leva junto as palavras de ligação ("no", "da", "pra"...) que ficaram antes
+    for (var j = 0; j < norm.length; j++) {
+      if (!marcado[j]) continue;
+      var k = j - 1;
+      while (k >= 0 && LIGACAO[norm[k]] && !marcado[k]) { marcado[k] = true; k--; }
+    }
+
+    var resto = orig.filter(function (_, i) { return !marcado[i]; }).join(' ');
+    return { texto: resto, cartao_id: cartaoId, pessoa_id: pessoaId };
+  }
+
   var Util = {
+    diaNoMes: diaNoMes, dataFatura: dataFatura, faturasDoCartao: faturasDoCartao,
+    calcularAcertos: calcularAcertos, extrairCartaoPessoa: extrairCartaoPessoa,
     semAcento: semAcento, esc: esc, formatarBRL: formatarBRL, formatarNumero: formatarNumero,
     lerValor: lerValor, paraISO: paraISO, deISO: deISO, hojeISO: hojeISO, dataValida: dataValida,
     somarDias: somarDias, primeiroDiaDoMes: primeiroDiaDoMes, somarMeses: somarMeses,
