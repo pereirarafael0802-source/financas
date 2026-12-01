@@ -109,8 +109,9 @@ window.TelasFin = function (ctx) {
     if (!ativos.length) html += '<div class="cartao"><p class="suave">Nenhum cartão cadastrado ainda.</p></div>';
     ativos.filter(function (c) { return !c.dono_id; }).forEach(function (c) { html += cartaoProprio(c, hoje); });
     ativos.filter(function (c) { return c.dono_id; }).forEach(function (c) { html += cartaoDeOutro(c); });
+    html += '<button type="button" class="botao" data-acao="importar">Importar fatura</button>';
     html += '<button type="button" class="botao secundario" data-acao="novo-cartao">+ Adicionar cartão</button>';
-    html += '<p class="suave mini centro">Regras usadas: compra feita no dia do fechamento (ou depois) entra na próxima fatura, e fatura vencida é considerada paga.</p>';
+    html += '<p class="suave mini centro">Fatura vencida é considerada paga. A regra do dia do fechamento de cada cartão pode ser mudada em "Editar cartão".</p>';
     return html;
   }
 
@@ -295,7 +296,8 @@ window.TelasFin = function (ctx) {
       '<div id="c-meu" class="form-campos">' +
       '<div><label for="c-limite">Limite (R$)</label><input id="c-limite" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00"></div>' +
       '<div class="duas-colunas"><div><label for="c-fecha">Dia do fechamento</label><input id="c-fecha" type="text" inputmode="numeric" autocomplete="off" placeholder="ex.: 4"></div>' +
-      '<div><label for="c-vence">Dia do vencimento</label><input id="c-vence" type="text" inputmode="numeric" autocomplete="off" placeholder="ex.: 12"></div></div></div>' +
+      '<div><label for="c-vence">Dia do vencimento</label><input id="c-vence" type="text" inputmode="numeric" autocomplete="off" placeholder="ex.: 12"></div></div>' +
+      '<div><label for="c-incl">Compra feita no dia do fechamento entra…</label><select id="c-incl"><option value="0">na próxima fatura</option><option value="1">na fatura que fecha nesse dia</option></select></div></div>' +
       '</section><p id="c-erro" class="erro" role="alert"></p>' +
       '<div class="folha-rodape">' + (editando ? '<button type="button" class="botao perigo" id="c-arquivar">Arquivar</button>' : '') +
       '<button type="button" class="botao" id="c-salvar">Salvar</button></div></section>';
@@ -307,6 +309,7 @@ window.TelasFin = function (ctx) {
       $('#c-limite').value = cartao.limite ? U.formatarNumero(cartao.limite) : '';
       $('#c-fecha').value = cartao.dia_fechamento || '';
       $('#c-vence').value = cartao.dia_vencimento || '';
+      $('#c-incl').value = cartao.fecha_no_dia ? '1' : '0';
     }
     function mostrarCampos() { $('#c-meu').hidden = !!$('#c-dono').value; }
     mostrarCampos();
@@ -346,7 +349,7 @@ window.TelasFin = function (ctx) {
       botao.disabled = true;
       botao.textContent = 'Salvando…';
       try {
-        var campos = { nome: nome, dono_id: dono, limite: limite, dia_fechamento: fecha, dia_vencimento: vence };
+        var campos = { nome: nome, dono_id: dono, limite: limite, dia_fechamento: fecha, dia_vencimento: vence, fecha_no_dia: !dono && $('#c-incl').value === '1' };
         if (editando) await B.atualizarCartao(cartao.id, campos);
         else await B.inserirCartao(campos);
         estado.cartoes = await B.cartoes();

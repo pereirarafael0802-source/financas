@@ -293,10 +293,12 @@
   }
 
   // Em qual fatura cai uma compra.
-  // Regra: compra feita no dia do fechamento (ou depois) vai para a PRÓXIMA fatura.
-  function dataFatura(dataISO, fechamento, vencimento) {
+  // incluiDia = true : compra feita NO dia do fechamento ainda entra na fatura que fecha nesse dia.
+  // incluiDia = false: compra feita no dia do fechamento (ou depois) vai para a PRÓXIMA fatura.
+  function dataFatura(dataISO, fechamento, vencimento, incluiDia) {
     var d = deISO(dataISO);
-    var mes = d.getMonth() + (d.getDate() >= fechamento ? 1 : 0);
+    var depois = incluiDia ? d.getDate() > fechamento : d.getDate() >= fechamento;
+    var mes = d.getMonth() + (depois ? 1 : 0);
     var fecha = diaNoMes(d.getFullYear(), mes, fechamento);
     var vence = diaNoMes(d.getFullYear(), mes + (vencimento <= fechamento ? 1 : 0), vencimento);
     return { fecha: fecha, vence: vence };
@@ -308,7 +310,7 @@
     var mapa = {};
     lancs.forEach(function (l) {
       if (l.cartao_id !== cartao.id || l.tipo !== 'despesa') return;
-      var f = dataFatura(l.data, cartao.dia_fechamento, cartao.dia_vencimento);
+      var f = dataFatura(l.data, cartao.dia_fechamento, cartao.dia_vencimento, !!cartao.fecha_no_dia);
       if (f.vence < hoje) return;
       if (!mapa[f.vence]) mapa[f.vence] = { fecha: f.fecha, vence: f.vence, total: 0, deOutros: 0, qtd: 0 };
       var c = Math.round(Number(l.valor) * 100);
@@ -323,6 +325,151 @@
     var usado = lista.reduce(function (s, x) { return s + Math.round(x.total * 100); }, 0) / 100;
     return { faturas: lista, usado: usado };
   }
+
+  /* ---------- importar fatura (Inter em CSV, PagBank em texto copiado do PDF) ---------- */
+
+  // "R$ 1.219,45" / "-R$ 13,23" / "39,63" -> número com sinal (ou NaN).
+  function valorDaFatura(txt) {
+    var t = String(txt == null ? '' : txt);
+    var neg = /^\s*-/.test(t) || /-\s*R\$/.test(t);
+    var n = lerValor(t.replace(/-/g, ''));
+    return isNaN(n) ? NaN : (neg ? -n : n);
+  }
+
+  var CIDADES_FINAL = /\s+(RIO DE JANEIR|SAO PAULO|NITEROI|SAO GONCALO|DUQUE DE CAXI|NOVA IGUACU|BELFORD ROXO|CURITIBA|BELO HORIZONT|BRASILIA|GUARULHOS|MOGI DAS CRUZ|OSASCO|BARUERI)\s*(BRA)?$/i;
+
+  // Tira o "lixo" que o banco coloca depois do nome da loja (cidade, país, espaços).
+  function limparDescricaoBanco(txt) {
+    var t = String(txt == null ? '' : txt).replace(/\s+$/, '').replace(/^\s+/, '');
+    if (/\s{2,}/.test(t)) {
+      var partes = t.split(/\s{2,}/).filter(function (p) { return p; });
+      t = partes[0];
+      if (t.length <= 3 && partes.length > 1) t = partes[0] + ' ' + partes[1];
+    }
+    t = t.replace(/\s+BRA$/i, '').replace(CIDADES_FINAL, '').replace(/\s+/g, ' ').trim();
+    if (!t) return '';
+    // "ZIGPAY" -> "Zigpay"; textos já mistos (ex.: "Whisky blonde") ficam como estão
+    if (t === t.toUpperCase()) t = t.toLowerCase().replace(/(^|\s)(\S)/g, function (m, a, b) { return a + b.toUpperCase(); });
+    return t.charAt(0).toUpperCase() + t.slice(1);
+  }
+
+  function dataBR(txt) {
+    var m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(txt).trim());
+    if (!m) return null;
+    var iso = m[3] + '-' + m[2] + '-' + m[1];
+    return dataValida(iso) ? iso : null;
+  }
+
+  // Lê uma linha de CSV com campos entre aspas.
+  function linhaCSV(linha) {
+    var campos = [];
+    var atual = '';
+    var aspas = false;
+    for (var i = 0; i < linha.length; i++) {
+      var ch = linha.charAt(i);
+      if (aspas) {
+        if (ch === '"' && linha.charAt(i + 1) === '"') { atual += '"'; i++; }
+        else if (ch === '"') aspas = false;
+        else atual += ch;
+      } else if (ch === '"') aspas = true;
+      else if (ch === ',' || ch === ';') { campos.push(atual); atual = ''; }
+      else atual += ch;
+    }
+    campos.push(atual);
+    return campos;
+  }
+
+  function itemFatura(o) {
+    return {
+      data: o.data, descricao: o.descricao, valor: Math.abs(o.valor),
+      parcela_numero: o.parcela_numero || 1, parcelas_total: o.parcelas_total || 1,
+      categoriaBanco: o.categoriaBanco || null, final: o.final || null,
+      // 'compra' entra; 'credito' (estorno) e 'pagamento' (pagamento da fatura anterior) ficam de fora
+      natureza: o.natureza
+    };
+  }
+
+  function lerFaturaInter(texto) {
+    var linhas = String(texto).replace(/^﻿/, '').split(/\r?\n/).filter(function (l) { return l.trim(); });
+    var itens = [];
+    var ignoradas = 0;
+    for (var i = 1; i < linhas.length; i++) {
+      var c = linhaCSV(linhas[i]);
+      var data = dataBR(c[0]);
+      var valor = valorDaFatura(c[4]);
+      if (!data || isNaN(valor)) { ignoradas++; continue; }
+      var parc = /Parcela\s+(\d+)\s*\/\s*(\d+)/i.exec(c[3] || '');
+      var desc = limparDescricaoBanco(c[1]);
+      var natureza = 'compra';
+      if (/^PAGAMENTO/i.test(String(c[1]).trim())) natureza = 'pagamento';
+      else if (valor < 0) natureza = 'credito';
+      itens.push(itemFatura({
+        data: data, descricao: desc || 'Compra', valor: valor,
+        parcela_numero: parc ? Number(parc[1]) : 1, parcelas_total: parc ? Number(parc[2]) : 1,
+        categoriaBanco: c[2] || null, natureza: natureza
+      }));
+    }
+    return { formato: 'inter', itens: itens, ignoradas: ignoradas, totalDeclarado: null };
+  }
+
+  function lerFaturaPagBank(texto) {
+    var linhas = String(texto).split(/\r?\n/);
+    var itens = [];
+    var final = null;
+    var total = 0;
+    var temTotal = false;
+    var ignoradas = 0;
+    linhas.forEach(function (bruta) {
+      var l = bruta.trim();
+      var cartao = /\d{4}\.[•*·x]{4}\.[•*·x]{4}\.(\d{4})/i.exec(l);
+      if (cartao) { final = cartao[1]; return; }
+      var tot = /^Total despesas\s*\/\s*débitos\s*R\$\s*([\d.]+,\d{2})/i.exec(l);
+      if (tot) { total += lerValor(tot[1]); temTotal = true; return; }
+      var m = /^(\d{2}\/\d{2}\/\d{4})\s+(.+?)\s+(-?)(?:R\$\s*)?([\d.]+,\d{2})$/.exec(l);
+      if (!m) return;
+      var data = dataBR(m[1]);
+      if (!data) { ignoradas++; return; }
+      var desc = m[2];
+      var parc = /\s*-\s*Parc\.\s*(\d+)\s*\/\s*(\d+)\s*$/i.exec(desc);
+      if (parc) desc = desc.slice(0, parc.index);
+      var valor = lerValor(m[4]) * (m[3] === '-' ? -1 : 1);
+      var natureza = 'compra';
+      if (/^Pagamento/i.test(desc)) natureza = 'pagamento';
+      else if (valor < 0) natureza = 'credito';
+      itens.push(itemFatura({
+        data: data, descricao: limparDescricaoBanco(desc) || 'Compra', valor: valor,
+        parcela_numero: parc ? Number(parc[1]) : 1, parcelas_total: parc ? Number(parc[2]) : 1,
+        final: final, natureza: natureza
+      }));
+    });
+    return { formato: 'pagbank', itens: itens, ignoradas: ignoradas, totalDeclarado: temTotal ? Math.round(total * 100) / 100 : null };
+  }
+
+  // Descobre se o texto é um CSV do Inter ou o texto copiado de uma fatura do PagBank.
+  function lerFatura(texto) {
+    var t = String(texto == null ? '' : texto).replace(/^﻿/, '');
+    var primeira = (t.split(/\r?\n/).filter(function (l) { return l.trim(); })[0] || '');
+    var r = null;
+    if (/"?Data"?\s*[,;]\s*"?Lan[cç]amento/i.test(primeira)) r = lerFaturaInter(t);
+    else r = lerFaturaPagBank(t);
+    return r.itens.length ? r : null;
+  }
+
+  var CATEGORIA_DO_BANCO = {
+    SUPERMERCADO: 'Alimentação', RESTAURANTES: 'Alimentação', DROGARIA: 'Saúde', VESTUARIO: 'Compras',
+    COMPRAS: 'Compras', TRANSPORTE: 'Transporte', SERVICOS: 'Assinaturas', PETSHOP: 'Outros'
+  };
+
+  // Chave para reconhecer uma compra que já foi lançada (evita duplicar ao importar de novo).
+  function chaveCompra(cartaoId, item) {
+    var base = cartaoId + '|' + semAcento(item.descricao).replace(/\s+/g, ' ').trim() + '|' + Math.round(item.valor * 100);
+    return item.parcelas_total > 1
+      ? base + '|p' + item.parcela_numero + '/' + item.parcelas_total
+      : base + '|' + item.data;
+  }
+
+  // Data de cada parcela: a compra original + (n-1) meses.
+  function dataDaParcela(dataOriginal, numero) { return somarMeses(dataOriginal, numero - 1); }
 
   /* ---------- acertos entre pessoas ---------- */
 
@@ -464,7 +611,20 @@
     return diaNoMes(d.getFullYear(), d.getMonth(), rec.dia_do_mes);
   }
 
+
+  // Divide um valor entre você e outra pessoa (pct = parte DELA, em %). Tudo em centavos, sem sobrar nem faltar.
+  function partirValor(valor, pct) {
+    var c = Math.round(Number(valor) * 100);
+    var p = Math.min(100, Math.max(0, Number(pct)));
+    var dela = Math.round(c * p / 100);
+    return { meu: (c - dela) / 100, dela: dela / 100 };
+  }
+
   var Util = {
+    partirValor: partirValor,
+    valorDaFatura: valorDaFatura, limparDescricaoBanco: limparDescricaoBanco, lerFaturaInter: lerFaturaInter,
+    lerFaturaPagBank: lerFaturaPagBank, lerFatura: lerFatura, CATEGORIA_DO_BANCO: CATEGORIA_DO_BANCO,
+    chaveCompra: chaveCompra, dataDaParcela: dataDaParcela,
     recorrentesDoMes: recorrentesDoMes, dataDaRecorrente: dataDaRecorrente,
     diaNoMes: diaNoMes, dataFatura: dataFatura, faturasDoCartao: faturasDoCartao,
     calcularAcertos: calcularAcertos, extrairCartaoPessoa: extrairCartaoPessoa,

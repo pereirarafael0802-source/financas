@@ -295,3 +295,19 @@ dialog p { color: var(--suave); margin-bottom: 16px; }
 .aviso-cor { color: var(--perigo); }
 .link-conta { align-self: center; }
 .links-fim { display: flex; justify-content: center; gap: 24px; flex-wrap: wrap; }
+
+/* ---------- importar fatura ---------- */
+
+textarea { width: 100%; font: inherit; color: var(--texto); background: var(--cartao); border: 1px solid var(--chip-borda); border-radius: 12px; padding: 12px; resize: vertical; min-height: 120px; }
+.so-leitor { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+label.botao { display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.imp-item { border-bottom: 1px solid var(--borda); padding: 6px 0; }
+.imp-item:last-child { border-bottom: 0; }
+.imp-off .item-desc, .imp-off .item-sub { opacity: 0.55; }
+.imp-linha { display: flex; align-items: center; gap: 10px; }
+.imp-check { width: 22px; height: 22px; flex: none; }
+.imp-corpo { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; border: 0; background: transparent; color: inherit; text-align: left; padding: 6px 0; min-height: 44px; }
+.imp-edicao { padding: 8px 0 12px 32px; }
+.nota-ok { background: var(--trilha); color: var(--texto); }
+.linha-check { display: flex; align-items: center; gap: 10px; font-size: 14px; min-height: 44px; }
+.imp-rodape { display: flex; flex-direction: column; gap: 8px; position: sticky; bottom: calc(80px + env(safe-area-inset-bottom)); background: var(--fundo, #fff); padding: 8px 0; }
