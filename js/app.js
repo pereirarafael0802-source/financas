@@ -235,8 +235,19 @@
     var r = U.resumo(estado.lancs, estado.anterior);
     var html = cabecalhoMes('Resumo do mês');
 
+    // Empréstimos e pagamentos avulsos mexem no dinheiro do mês, mas não são receita nem despesa.
+    var ajuste = 0;
+    estado.acertos.forEach(function (m) {
+      if (m.lancamento_id || U.primeiroDiaDoMes(m.data) !== estado.mes) return;
+      var c = Math.round(Number(m.valor) * 100);
+      ajuste += (m.tipo === 'emprestimo_recebido' || m.tipo === 'pagamento_recebido') ? c : -c;
+    });
+    var saldo = Math.round(r.saldo * 100 + ajuste) / 100;
+
     html += '<section class="hero"><div><div class="hero-suave">Saldo do mês</div>' +
-      '<div class="hero-valor">' + esc(U.formatarBRL(r.saldo)) + '</div></div>';
+      '<div class="hero-valor">' + esc(U.formatarBRL(saldo)) + '</div>' +
+      (ajuste ? '<div class="hero-suave pequeno">Inclui ' + esc(ajuste > 0 ? '+ ' : '− ') + esc(U.formatarBRL(Math.abs(ajuste) / 100)) + ' de empréstimos e pagamentos</div>' : '') +
+      '</div>';
     if (r.comprometido !== null) {
       html += '<div><div class="hero-linha"><span class="hero-suave">Renda comprometida</span><strong>' + r.comprometido + '%</strong></div>' +
         '<div class="trilha-hero" aria-hidden="true"><div class="barra-hero" style="width:' + Math.min(100, r.comprometido) + '%"></div></div></div>';
