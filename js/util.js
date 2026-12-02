@@ -310,6 +310,14 @@
     return { fecha: fecha, vence: vence };
   }
 
+
+  // Em que mês a compra pesa no seu bolso: compra de cartão seu conta no mês em que a fatura VENCE
+  // (é quando o dinheiro sai). Sem cartão, ou em cartão de outra pessoa, vale o mês da compra.
+  function competenciaCartao(dataISO, cartao) {
+    if (!cartao || cartao.dono_id || !cartao.dia_fechamento || !cartao.dia_vencimento) return primeiroDiaDoMes(dataISO);
+    return primeiroDiaDoMes(dataFatura(dataISO, cartao.dia_fechamento, cartao.dia_vencimento, !!cartao.fecha_no_dia).vence);
+  }
+
   // Faturas ainda não vencidas de um cartão seu (assume que fatura vencida já foi paga).
   function faturasDoCartao(cartao, lancs, hoje) {
     if (!cartao.dia_fechamento || !cartao.dia_vencimento) return { faturas: [], usado: 0 };
@@ -672,6 +680,7 @@
   }
 
   var Util = {
+    competenciaCartao: competenciaCartao,
     ehEstorno: ehEstorno,
     previsaoMeses: previsaoMeses, serieMensal: serieMensal,
     partirValor: partirValor,

@@ -277,7 +277,7 @@ window.TelasImp = function (ctx) {
       if (it.natureza === 'credito') {
         linhas.push({
           tipo: 'receita', descricao: x.descricao.trim() || it.descricao, valor: it.valor, data: it.data,
-          mes_competencia: U.primeiroDiaDoMes(it.data), categoria_id: x.catId || null,
+          mes_competencia: U.competenciaCartao(it.data, cartao(i.cartaoId)), categoria_id: x.catId || null,
           cartao_id: i.cartaoId, parcela_numero: 1, parcelas_total: 1
         });
         estornos++;
@@ -294,7 +294,7 @@ window.TelasImp = function (ctx) {
         if (n > it.parcela_numero) futuras++;
         var base = {
           tipo: 'despesa', descricao: x.descricao.trim() || it.descricao, data: data,
-          mes_competencia: U.primeiroDiaDoMes(data), categoria_id: x.catId || null,
+          mes_competencia: U.competenciaCartao(data, cartao(i.cartaoId)), categoria_id: x.catId || null,
           cartao_id: i.cartaoId,
           parcela_numero: n, parcelas_total: it.parcelas_total, grupo_parcelas: grupo
         };

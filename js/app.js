@@ -172,8 +172,11 @@
       estado.acertos = await B.acertos();
       estado.recs = await B.recorrentes();
       await carregarRelacionados();
+      var ajustados = 0;
+      try { ajustados = await ajustarCompetencias(); } catch (e) { /* ajuste é um extra: tenta de novo na próxima abertura */ }
       try { await R.gerar(); } catch (e) { /* lançar contas fixas é um extra: o app abre mesmo assim */ }
       await carregarMes();
+      if (ajustados) aviso('Ajustei o mês de ' + ajustados + (ajustados === 1 ? ' compra' : ' compras') + ' de cartão para o mês do vencimento da fatura');
     } catch (e) {
       estado.erro = mensagemErro(e);
     }
@@ -193,6 +196,22 @@
   async function carregarRelacionados() {
     estado.relac = await B.lancamentosRelacionados();
     estado.lancsRec = await B.lancamentosRecorrentes();
+  }
+
+  // Compras de cartão contam no mês em que a fatura vence. Corrige os lançamentos antigos que ainda estão no mês da compra.
+  async function ajustarCompetencias() {
+    var mudar = [];
+    estado.relac.forEach(function (l) {
+      if (!l.cartao_id || l.recorrente_id) return;
+      var mes = U.competenciaCartao(l.data, cartaoPorId(l.cartao_id));
+      if (mes !== l.mes_competencia) mudar.push({ l: l, mes: mes });
+    });
+    for (var i = 0; i < mudar.length; i += 10) {
+      await Promise.all(mudar.slice(i, i + 10).map(function (x) {
+        return B.atualizar(x.l.id, { mes_competencia: x.mes }).then(function () { x.l.mes_competencia = x.mes; });
+      }));
+    }
+    return mudar.length;
   }
 
   async function recarregar() {
@@ -302,7 +321,10 @@
     var sub = catNome(l.categoria_id) + ' · ' + U.dataCurta(l.data);
     if (l.parcelas_total > 1) sub += ' · parcela ' + l.parcela_numero + '/' + l.parcelas_total;
     var cartao = l.cartao_id ? estado.cartoes.filter(function (c) { return c.id === l.cartao_id; })[0] : null;
-    if (cartao) sub += ' · ' + cartao.nome;
+    if (cartao) {
+      sub += ' · ' + cartao.nome;
+      if (!cartao.dono_id && l.data.slice(0, 7) !== l.mes_competencia.slice(0, 7)) sub += ' (paga em ' + U.soNomeDoMes(l.mes_competencia).slice(0, 3).toLowerCase() + ')';
+    }
     var pessoa = l.pessoa_id ? estado.pessoas.filter(function (p) { return p.id === l.pessoa_id; })[0] : null;
     if (pessoa) sub += ' · de ' + pessoa.nome;
     var sinal = l.tipo === 'receita' ? '+ ' : '− ';
@@ -779,7 +801,7 @@
       if (f.modo === 'editar') {
         await B.atualizar(f.lanc.id, {
           tipo: f.tipo, descricao: dados.desc, valor: dados.valor, data: dados.data,
-          mes_competencia: U.primeiroDiaDoMes(dados.data), categoria_id: dados.catId,
+          mes_competencia: U.competenciaCartao(dados.data, cartaoPorId(dados.cartaoId)), categoria_id: dados.catId,
           cartao_id: dados.cartaoId, pessoa_id: dados.pessoaId
         });
       } else {
@@ -791,7 +813,7 @@
           var dt = U.somarMeses(dados.data, i);
           var base = {
             tipo: f.tipo, descricao: dados.desc, data: dt,
-            mes_competencia: U.primeiroDiaDoMes(dt), categoria_id: dados.catId,
+            mes_competencia: U.competenciaCartao(dt, cartaoPorId(dados.cartaoId)), categoria_id: dados.catId,
             parcela_numero: i + 1, parcelas_total: n, grupo_parcelas: grupo,
             cartao_id: dados.cartaoId
           };
@@ -806,7 +828,7 @@
         await B.inserir(linhas);
       }
       await aprender(dados);
-      estado.mes = U.primeiroDiaDoMes(dados.data);
+      estado.mes = U.competenciaCartao(dados.data, cartaoPorId(dados.cartaoId));
       fecharFolha();
       await recarregar();
       aviso(f.modo === 'editar' ? 'Alterações salvas' : 'Lançamento salvo');
