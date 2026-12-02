@@ -610,7 +610,20 @@
     var f = estado.form;
     var caixa = $('#f-extra');
     if (!caixa) return;
-    if (f.tipo !== 'despesa') { f.cartaoId = null; f.pessoaId = null; caixa.innerHTML = ''; return; }
+    if (f.tipo !== 'despesa') {
+      // Receita pode ser a devolução (estorno) de uma compra no seu cartão: ela abate da fatura em vez de contar como renda.
+      f.pessoaId = null;
+      f.divideId = null;
+      var meus = cartoesAtivos().filter(function (c) { return !c.dono_id; });
+      var escolhido = cartaoPorId(f.cartaoId);
+      if (!escolhido || escolhido.dono_id) f.cartaoId = null;
+      if (!meus.length) { caixa.innerHTML = ''; return; }
+      caixa.innerHTML = '<div><label for="f-cartao">Foi devolução (estorno) em um cartão?</label><select id="f-cartao"><option value="">Não, é dinheiro que recebi</option>' +
+        meus.map(function (c) { return '<option value="' + esc(c.id) + '">' + esc(c.nome) + '</option>'; }).join('') + '</select>' +
+        '<p class="suave mini">Se escolher o cartão, o valor abate da fatura e das suas despesas, e não conta como receita.</p></div>';
+      $('#f-cartao').value = f.cartaoId || '';
+      return;
+    }
     var lista = cartoesAtivos();
     var atual = cartaoPorId(f.cartaoId);
     if (atual && lista.indexOf(atual) === -1) lista.push(atual);
@@ -778,7 +791,7 @@
     if (!desc) return { erro: 'Escreva uma descrição.' };
     if (!(valor > 0)) return { erro: 'Informe um valor maior que zero.' };
     if (!U.dataValida(data)) return { erro: 'Escolha uma data válida.' };
-    var cartaoId = f.tipo === 'despesa' ? (f.cartaoId || null) : null;
+    var cartaoId = f.cartaoId || null;
     var pessoaId = f.tipo === 'despesa' ? (f.pessoaId || null) : null;
     var c = cartaoPorId(cartaoId);
     if (c && c.dono_id) pessoaId = null;
