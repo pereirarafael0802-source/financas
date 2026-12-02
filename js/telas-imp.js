@@ -64,6 +64,19 @@ window.TelasImp = function (ctx) {
     return true;
   }
 
+  // O banco põe no estorno a data da compra original, mas o dinheiro volta na fatura que você está importando.
+  // Por isso o estorno é lançado dentro dessa fatura (um dia antes do fechamento), e não na data antiga.
+  function dataEfetiva(it) {
+    if (it.natureza !== 'credito') return it.data;
+    var i = imp();
+    var c = cartao(i.cartaoId);
+    if (!c || c.dono_id || !c.dia_fechamento || !c.dia_vencimento) return it.data;
+    var datas = i.resultado.itens.filter(function (x) { return x.natureza === 'compra' && !(x.parcelas_total > 1); }).map(function (x) { return x.data; }).sort();
+    if (!datas.length) return it.data;
+    var f = U.dataFatura(datas[datas.length - 1], c.dia_fechamento, c.dia_vencimento, !!c.fecha_no_dia);
+    return U.somarDias(f.fecha, -1);
+  }
+
   // Cria a lista da revisão e marca o que já existe (para não duplicar).
   function montarItens() {
     var i = imp();
@@ -92,15 +105,33 @@ window.TelasImp = function (ctx) {
       var k = chave(d, Math.round(Number(d.valor) * 100) + Math.round(Number(par.valor) * 100));
       existentes[k] = (existentes[k] || 0) + 1;
     });
+    // Parcelas: o banco muda o nome da loja e a diferença de 1 centavo entre parcelas. Reconhece pela posição (n/total),
+    // pela data da parcela e pelo valor aproximado, sem olhar a descrição.
+    var parcelas = [];
+    minhas.concat(deles).forEach(function (l) {
+      if (l.parcelas_total > 1) parcelas.push({ id: l.id, n: l.parcela_numero, m: l.parcelas_total, data: l.data, c: Math.round(Number(l.valor) * 100), usada: false });
+    });
+    deles.forEach(function (d) {
+      var par = minhas.filter(function (m) {
+        return m.parcela_numero === d.parcela_numero && m.parcelas_total === d.parcelas_total && m.data === d.data && (m.grupo_parcelas || '') === (d.grupo_parcelas || '') && d.parcelas_total > 1;
+      })[0];
+      if (par) parcelas.push({ n: d.parcela_numero, m: d.parcelas_total, data: d.data, c: Math.round(Number(d.valor) * 100) + Math.round(Number(par.valor) * 100), usada: false });
+    });
     var antigos = {};
     i.itens.forEach(function (x, idx) { antigos[idx] = x; });
     i.itens = i.resultado.itens.map(function (it, idx) {
-      var chave = U.chaveCompra(i.cartaoId, it);
+      var chave = U.chaveCompra(i.cartaoId, Object.assign({}, it, { data: dataEfetiva(it) }));
       var dup = false;
-      if ((it.natureza === 'compra' || it.natureza === 'credito') && existentes[chave] > 0) { existentes[chave]--; dup = true; }
+      var ajuste = null;
+      if (it.natureza === 'compra' && it.parcelas_total > 1) {
+        var alvo = U.dataDaParcela(it.data, it.parcela_numero);
+        var cc = Math.round(it.valor * 100);
+        var achada = parcelas.filter(function (p) { return !p.usada && p.n === it.parcela_numero && p.m === it.parcelas_total && p.data === alvo && Math.abs(p.c - cc) <= 2; })[0];
+        if (achada) { achada.usada = true; dup = true; if (achada.id && achada.c !== cc) ajuste = { id: achada.id, valor: it.valor }; }
+      } else if ((it.natureza === 'compra' || it.natureza === 'credito') && existentes[chave] > 0) { existentes[chave]--; dup = true; }
       var prev = antigos[idx];
       return {
-        it: it, dup: dup,
+        it: it, dup: dup, ajuste: ajuste,
         marcado: prev ? prev.marcado : ((it.natureza === 'compra' || it.natureza === 'credito') && !dup),
         descricao: prev ? prev.descricao : it.descricao,
         catId: prev ? prev.catId : categoriaSugerida(it),
@@ -276,8 +307,8 @@ window.TelasImp = function (ctx) {
       var it = x.it;
       if (it.natureza === 'credito') {
         linhas.push({
-          tipo: 'receita', descricao: x.descricao.trim() || it.descricao, valor: it.valor, data: it.data,
-          mes_competencia: U.competenciaCartao(it.data, cartao(i.cartaoId)), categoria_id: x.catId || null,
+          tipo: 'receita', descricao: x.descricao.trim() || it.descricao, valor: it.valor, data: dataEfetiva(it),
+          mes_competencia: U.competenciaCartao(dataEfetiva(it), cartao(i.cartaoId)), categoria_id: x.catId || null,
           cartao_id: i.cartaoId, parcela_numero: 1, parcelas_total: 1
         });
         estornos++;
@@ -319,6 +350,9 @@ window.TelasImp = function (ctx) {
     var botao = document.querySelector('[data-acao="imp-confirmar"]');
     if (botao) { botao.disabled = true; botao.textContent = 'Importando…'; }
     try {
+      // Parcela já lançada com 1 centavo de diferença: corrige para o valor real da fatura.
+      var ajustes = i.itens.filter(function (x) { return x.dup && x.ajuste; });
+      for (var a = 0; a < ajustes.length; a++) await B.atualizar(ajustes[a].ajuste.id, { valor: ajustes[a].ajuste.valor });
       for (var k = 0; k < m.linhas.length; k += 50) await B.inserir(m.linhas.slice(k, k + 50));
       i.feito = m.resumo;
       i.passo = 'feito';
