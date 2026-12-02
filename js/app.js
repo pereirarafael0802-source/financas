@@ -33,6 +33,7 @@
   var T = null;
   var R = null;
   var AN = null;
+  var S = null;
   var I = null;
   var tokenCarga = 0;
   var avisoTimer = null;
@@ -176,6 +177,7 @@
       try { ajustados = await ajustarCompetencias(); } catch (e) { /* ajuste é um extra: tenta de novo na próxima abertura */ }
       try { await R.gerar(); } catch (e) { /* lançar contas fixas é um extra: o app abre mesmo assim */ }
       await carregarMes();
+      try { await S.backupAutomatico(); } catch (e) { /* o aviso de backup na tela Início continua valendo */ }
       if (ajustados) aviso('Ajustei o mês de ' + ajustados + (ajustados === 1 ? ' compra' : ' compras') + ' de cartão para o mês do vencimento da fatura');
     } catch (e) {
       estado.erro = mensagemErro(e);
@@ -366,8 +368,9 @@
       '<p class="suave">Baixa um arquivo com todos os seus dados. Guarde no Google Drive ou no e-mail.</p>' +
       '<p class="suave pequeno">' + esc(textoBackup) + '</p>' +
       '<button type="button" class="botao" data-acao="backup">Baixar backup (.json)</button></section>' +
+      S.secaoHtml() +
       '<section class="cartao"><button type="button" class="botao secundario" data-acao="sair">Sair da conta</button></section>' +
-      '<p class="suave mini centro">Versão 3c · orçamento, relatórios e importação de faturas chegam nas próximas etapas.</p>';
+      '<p class="suave mini centro">Versão 4 · metas e uso sem internet chegam nas próximas etapas.</p>';
   }
 
   function desenharTela() {
@@ -907,7 +910,7 @@
 
   /* ---------- backup ---------- */
 
-  async function fazerBackup() {
+  async function fazerBackup(silencioso) {
     try {
       var dados = await B.backup();
       var blob = new Blob([JSON.stringify(dados, null, 2)], { type: 'application/json' });
@@ -920,10 +923,10 @@
       a.remove();
       setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
       try { localStorage.setItem('financas-ultimo-backup', new Date().toISOString()); } catch (e) { /* sem armazenamento: tudo bem */ }
-      aviso('Backup baixado');
-      desenharTela();
+      if (silencioso === true) aviso('Backup semanal salvo na pasta Downloads');
+      else { aviso('Backup baixado'); desenharTela(); }
     } catch (e) {
-      aviso('Não consegui gerar o backup: ' + mensagemErro(e));
+      if (silencioso !== true) aviso('Não consegui gerar o backup: ' + mensagemErro(e));
     }
   }
 
@@ -934,6 +937,7 @@
     if (!alvo) return;
     var acao = alvo.getAttribute('data-acao');
 
+    if (S && S.acao(acao)) return;
     if (T && T.acao(acao, alvo)) return;
     if (R && R.acao(acao, alvo)) return;
     if (AN && AN.acao(acao, alvo)) return;
@@ -952,24 +956,26 @@
     else if (acao === 'tentar-de-novo') {
       if (!estado.cats.length) await abrirApp(); else await recarregar();
     }
-    else if (acao === 'backup') await fazerBackup();
+    else if (acao === 'backup') await fazerBackup(false);
     else if (acao === 'ocultar-lembrete') { estado.ocultarLembrete = true; desenharTela(); }
-    else if (acao === 'sair') {
-      try { await B.sair(); } catch (e) { /* sai mesmo assim */ }
-      estado.usuario = null;
-      estado.lancs = [];
-      estado.anterior = [];
-      estado.pessoas = [];
-      estado.cartoes = [];
-      estado.acertos = [];
-      estado.relac = [];
-      estado.recs = [];
-      estado.lancsRec = [];
-      estado.imp = null;
-      estado.aba = 'inicio';
-      telaLogin();
-    }
+    else if (acao === 'sair') await sairDaConta();
   });
+
+  async function sairDaConta() {
+    try { await B.sair(); } catch (e) { /* sai mesmo assim */ }
+    estado.usuario = null;
+    estado.lancs = [];
+    estado.anterior = [];
+    estado.pessoas = [];
+    estado.cartoes = [];
+    estado.acertos = [];
+    estado.relac = [];
+    estado.recs = [];
+    estado.lancsRec = [];
+    estado.imp = null;
+    estado.aba = 'inicio';
+    telaLogin();
+  }
 
   document.addEventListener('keydown', function (ev) {
     if (ev.key === 'Escape' && estado.form && !$('#dlg').open) fecharFolha();
@@ -981,12 +987,15 @@
     var ferramentas = {
       U: U, B: B, estado: estado, $: $, ICO: ICO,
       desenharTela: desenharTela, aviso: aviso, recarregar: recarregar,
-      mensagemErro: mensagemErro, perguntar: perguntar, pedirTexto: pedirTexto, fecharFolha: fecharFolha
+      mensagemErro: mensagemErro, perguntar: perguntar, pedirTexto: pedirTexto, fecharFolha: fecharFolha,
+      fazerBackup: fazerBackup, sair: sairDaConta
     };
     T = window.TelasFin(ferramentas);
     R = window.TelasRec(ferramentas);
     AN = window.TelasAna(ferramentas);
     I = window.TelasImp(ferramentas);
+    S = window.Seguranca(ferramentas);
+    S.vigiar();
     try {
       B.iniciar();
     } catch (e) {
@@ -995,7 +1004,7 @@
     }
     try {
       var s = await B.sessao();
-      if (s) { estado.usuario = s.user; await abrirApp(); }
+      if (s) { estado.usuario = s.user; if (await S.bloquear()) await abrirApp(); }
       else telaLogin();
     } catch (e) {
       telaLogin();
