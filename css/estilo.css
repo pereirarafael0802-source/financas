@@ -311,3 +311,12 @@ label.botao { display: flex; align-items: center; justify-content: center; curso
 .nota-ok { background: var(--trilha); color: var(--texto); }
 .linha-check { display: flex; align-items: center; gap: 10px; font-size: 14px; min-height: 44px; }
 .imp-rodape { display: flex; flex-direction: column; gap: 8px; position: sticky; bottom: calc(80px + env(safe-area-inset-bottom)); background: var(--fundo, #fff); padding: 8px 0; }
+
+.legenda { display: flex; gap: 16px; }
+.leg::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; background: var(--acento); }
+.leg-des::before { background: var(--perigo); }
+.par { display: grid; grid-template-columns: 36px 1fr; gap: 4px 10px; align-items: center; }
+.par-mes { text-transform: capitalize; }
+.par-barras { display: flex; flex-direction: column; gap: 3px; }
+.par-valores { grid-column: 2; display: flex; justify-content: space-between; }
+.redondo:disabled { opacity: .35; }

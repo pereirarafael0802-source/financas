@@ -620,7 +620,51 @@
     return { meu: (c - dela) / 100, dela: dela / 100 };
   }
 
+
+  // Previsão dos próximos meses: o que já está lançado (parcelas, contas fixas...) mais as contas fixas que ainda
+  // vão ser lançadas. semSalario = ignora as receitas que vêm de contas fixas (para ver "e se o salário parar?").
+  function previsaoMeses(recs, lancs, mesInicio, n, semSalario) {
+    var saida = [];
+    var comRec = (lancs || []).filter(function (l) { return l.recorrente_id; });
+    for (var i = 0; i < n; i++) {
+      var mes = somarMeses(mesInicio, i);
+      var rec = 0;
+      var des = 0;
+      var parcelas = 0;
+      (lancs || []).forEach(function (l) {
+        if (l.mes_competencia !== mes || l.pessoa_id) return;
+        var c = Math.round(Number(l.valor) * 100);
+        if (l.tipo === 'receita') { if (!(semSalario && l.recorrente_id)) rec += c; }
+        else { des += c; if (l.parcelas_total > 1) parcelas += c; }
+      });
+      var pend = recorrentesDoMes(recs, comRec, mes);
+      var fixas = 0;
+      pend.gerar.forEach(function (r) { var c = Math.round(Number(r.valor) * 100); des += c; fixas += c; });
+      if (!semSalario) pend.receber.forEach(function (r) { rec += Math.round(Number(r.valor) * 100); });
+      saida.push({ mes: mes, receitas: rec / 100, despesas: des / 100, parcelas: parcelas / 100, fixasAindaNaoLancadas: fixas / 100, sobra: (rec - des) / 100 });
+    }
+    return saida;
+  }
+
+  // Receitas e despesas (suas) de cada mês, para o gráfico de evolução.
+  function serieMensal(lancs, mesFinal, n) {
+    var saida = [];
+    for (var i = n - 1; i >= 0; i--) {
+      var mes = somarMeses(mesFinal, -i);
+      var rec = 0;
+      var des = 0;
+      (lancs || []).forEach(function (l) {
+        if (l.mes_competencia !== mes || l.pessoa_id) return;
+        var c = Math.round(Number(l.valor) * 100);
+        if (l.tipo === 'receita') rec += c; else des += c;
+      });
+      saida.push({ mes: mes, receitas: rec / 100, despesas: des / 100 });
+    }
+    return saida;
+  }
+
   var Util = {
+    previsaoMeses: previsaoMeses, serieMensal: serieMensal,
     partirValor: partirValor,
     valorDaFatura: valorDaFatura, limparDescricaoBanco: limparDescricaoBanco, lerFaturaInter: lerFaturaInter,
     lerFaturaPagBank: lerFaturaPagBank, lerFatura: lerFatura, CATEGORIA_DO_BANCO: CATEGORIA_DO_BANCO,

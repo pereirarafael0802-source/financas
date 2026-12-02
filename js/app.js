@@ -32,6 +32,7 @@
   };
   var T = null;
   var R = null;
+  var AN = null;
   var I = null;
   var tokenCarga = 0;
   var avisoTimer = null;
@@ -291,7 +292,8 @@
         '<button type="button" class="link" data-acao="aba" data-aba="lancamentos">Ver todos</button></div>' +
         '<div class="lista">' + estado.lancs.slice(0, 5).map(itemLancamento).join('') + '</div></section>';
     }
-    html += '<div class="links-fim"><button type="button" class="link" data-acao="aba" data-aba="contas">Contas fixas</button>' +
+    html += '<div class="links-fim"><button type="button" class="link" data-acao="abrir-analises">Análises</button>' +
+      '<button type="button" class="link" data-acao="aba" data-aba="contas">Contas fixas</button>' +
       '<button type="button" class="link link-conta" data-acao="aba" data-aba="mais">Conta e backup</button></div>';
     return html;
   }
@@ -365,6 +367,7 @@
     else if (estado.aba === 'cartoes') tela.innerHTML = T.telaCartoes();
     else if (estado.aba === 'acertos') tela.innerHTML = T.telaAcertos();
     else if (estado.aba === 'importar') tela.innerHTML = I.tela();
+    else if (estado.aba === 'analises') tela.innerHTML = AN.tela();
     else if (estado.aba === 'contas') tela.innerHTML = R.telaContas();
     else if (estado.aba === 'mais') tela.innerHTML = telaMais();
     else tela.innerHTML = telaInicio();
@@ -898,6 +901,7 @@
 
     if (T && T.acao(acao, alvo)) return;
     if (R && R.acao(acao, alvo)) return;
+    if (AN && AN.acao(acao, alvo)) return;
     if (I && I.acao(acao, alvo)) return;
     if (acao === 'aba') { estado.aba = alvo.getAttribute('data-aba'); desenharTela(); }
     else if (acao === 'mes-ant' || acao === 'mes-prox') {
@@ -946,6 +950,7 @@
     };
     T = window.TelasFin(ferramentas);
     R = window.TelasRec(ferramentas);
+    AN = window.TelasAna(ferramentas);
     I = window.TelasImp(ferramentas);
     try {
       B.iniciar();
