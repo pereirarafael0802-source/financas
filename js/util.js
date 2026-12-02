@@ -225,11 +225,17 @@
 
   /* ---------- resumo do mês ---------- */
 
+  // Estorno = dinheiro que volta para o cartão (receita com cartão): abate da despesa e não conta como renda.
+  function ehEstorno(l) { return l.tipo === 'receita' && !!l.cartao_id; }
+
   function somaCentavos(lista, tipo) {
     var total = 0;
     lista.forEach(function (l) {
       // compras de outras pessoas (pessoa_id preenchido) não são gasto seu
-      if (!l.pessoa_id && l.tipo === tipo) total += Math.round(Number(l.valor) * 100);
+      if (l.pessoa_id) return;
+      var c = Math.round(Number(l.valor) * 100);
+      if (ehEstorno(l)) { if (tipo === 'despesa') total -= c; return; }
+      if (l.tipo === tipo) total += c;
     });
     return total;
   }
@@ -247,13 +253,13 @@
 
     var porCat = {};
     lancs.forEach(function (l) {
-      if (l.pessoa_id || l.tipo !== 'despesa') return;
+      if (l.pessoa_id || (l.tipo !== 'despesa' && !ehEstorno(l))) return;
       var id = l.categoria_id || 'sem';
-      porCat[id] = (porCat[id] || 0) + Math.round(Number(l.valor) * 100);
+      porCat[id] = (porCat[id] || 0) + (ehEstorno(l) ? -1 : 1) * Math.round(Number(l.valor) * 100);
     });
     var categorias = Object.keys(porCat).map(function (id) {
       return { categoria_id: id === 'sem' ? null : id, total: porCat[id] / 100 };
-    }).sort(function (a, b) { return b.total - a.total; });
+    }).filter(function (x) { return x.total > 0; }).sort(function (a, b) { return b.total - a.total; });
 
     return {
       receitas: rec / 100,
@@ -309,11 +315,11 @@
     if (!cartao.dia_fechamento || !cartao.dia_vencimento) return { faturas: [], usado: 0 };
     var mapa = {};
     lancs.forEach(function (l) {
-      if (l.cartao_id !== cartao.id || l.tipo !== 'despesa') return;
+      if (l.cartao_id !== cartao.id || (l.tipo !== 'despesa' && !ehEstorno(l))) return;
       var f = dataFatura(l.data, cartao.dia_fechamento, cartao.dia_vencimento, !!cartao.fecha_no_dia);
       if (f.vence < hoje) return;
       if (!mapa[f.vence]) mapa[f.vence] = { fecha: f.fecha, vence: f.vence, total: 0, deOutros: 0, qtd: 0 };
-      var c = Math.round(Number(l.valor) * 100);
+      var c = (ehEstorno(l) ? -1 : 1) * Math.round(Number(l.valor) * 100);
       mapa[f.vence].total += c;
       mapa[f.vence].qtd += 1;
       if (l.pessoa_id) mapa[f.vence].deOutros += c;
@@ -634,7 +640,8 @@
       (lancs || []).forEach(function (l) {
         if (l.mes_competencia !== mes || l.pessoa_id) return;
         var c = Math.round(Number(l.valor) * 100);
-        if (l.tipo === 'receita') { if (!(semSalario && l.recorrente_id)) rec += c; }
+        if (ehEstorno(l)) des -= c;
+        else if (l.tipo === 'receita') { if (!(semSalario && l.recorrente_id)) rec += c; }
         else { des += c; if (l.parcelas_total > 1) parcelas += c; }
       });
       var pend = recorrentesDoMes(recs, comRec, mes);
@@ -656,7 +663,8 @@
       (lancs || []).forEach(function (l) {
         if (l.mes_competencia !== mes || l.pessoa_id) return;
         var c = Math.round(Number(l.valor) * 100);
-        if (l.tipo === 'receita') rec += c; else des += c;
+        if (ehEstorno(l)) des -= c;
+        else if (l.tipo === 'receita') rec += c; else des += c;
       });
       saida.push({ mes: mes, receitas: rec / 100, despesas: des / 100 });
     }
@@ -664,6 +672,7 @@
   }
 
   var Util = {
+    ehEstorno: ehEstorno,
     previsaoMeses: previsaoMeses, serieMensal: serieMensal,
     partirValor: partirValor,
     valorDaFatura: valorDaFatura, limparDescricaoBanco: limparDescricaoBanco, lerFaturaInter: lerFaturaInter,

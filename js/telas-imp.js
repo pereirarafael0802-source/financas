@@ -74,7 +74,7 @@ window.TelasImp = function (ctx) {
       return U.chaveCompra(i.cartaoId, { descricao: l.descricao, valor: centavos / 100, data: l.data, parcela_numero: l.parcela_numero, parcelas_total: l.parcelas_total });
     }
     estado.relac.forEach(function (l) {
-      if (l.cartao_id !== i.cartaoId || l.tipo !== 'despesa') return;
+      if (l.cartao_id !== i.cartaoId || (l.tipo !== 'despesa' && !U.ehEstorno(l))) return;
       var c = Math.round(Number(l.valor) * 100);
       var k = chave(l, c);
       existentes[k] = (existentes[k] || 0) + 1;
@@ -97,11 +97,11 @@ window.TelasImp = function (ctx) {
     i.itens = i.resultado.itens.map(function (it, idx) {
       var chave = U.chaveCompra(i.cartaoId, it);
       var dup = false;
-      if (it.natureza === 'compra' && existentes[chave] > 0) { existentes[chave]--; dup = true; }
+      if ((it.natureza === 'compra' || it.natureza === 'credito') && existentes[chave] > 0) { existentes[chave]--; dup = true; }
       var prev = antigos[idx];
       return {
         it: it, dup: dup,
-        marcado: prev ? prev.marcado : (it.natureza === 'compra' && !dup),
+        marcado: prev ? prev.marcado : ((it.natureza === 'compra' || it.natureza === 'credito') && !dup),
         descricao: prev ? prev.descricao : it.descricao,
         catId: prev ? prev.catId : categoriaSugerida(it),
         pessoaId: prev ? prev.pessoaId : '',
@@ -111,6 +111,7 @@ window.TelasImp = function (ctx) {
   }
 
   function pessoaDoItem(x) {
+    if (x.it.natureza === 'credito') return null;
     var c = cartao(imp().cartaoId);
     if (c && c.dono_id) return null; // compra no cartão de outra pessoa é sua
     if (x.pessoaId && x.pessoaId.indexOf('d:') === 0) return null;
@@ -160,13 +161,13 @@ window.TelasImp = function (ctx) {
     var pessoa = pid ? estado.pessoas.filter(function (p) { return p.id === pid; })[0] : null;
     var etiqueta = '';
     if (it.natureza === 'pagamento') etiqueta = '<span class="badge neutro">Pagamento da fatura anterior · ignorado</span>';
-    else if (it.natureza === 'credito') etiqueta = '<span class="badge neutro">Estorno/crédito · ignorado</span>';
+    else if (it.natureza === 'credito') etiqueta = '<span class="badge">Estorno · abate da fatura</span>' + (x.dup ? ' <span class="badge neutro">Já lançado</span>' : '');
     else if (x.dup) etiqueta = '<span class="badge neutro">Já lançado</span>';
     if (x.pessoaId && x.pessoaId.indexOf('d:') === 0) {
       var dv = estado.pessoas.filter(function (p) { return p.id === x.pessoaId.slice(2); })[0];
       if (dv) etiqueta += ' <span class="badge">Dividida com ' + esc(dv.nome) + '</span>';
     }
-    var ativo = it.natureza === 'compra';
+    var ativo = it.natureza === 'compra' || it.natureza === 'credito';
     var html = '<div class="imp-item' + (x.marcado ? '' : ' imp-off') + '">' +
       '<div class="imp-linha">' +
       (ativo ? '<input type="checkbox" class="imp-check" data-imp-check="' + idx + '"' + (x.marcado ? ' checked' : '') + ' aria-label="Importar ' + esc(x.descricao) + '">' : '<span class="imp-check"></span>') +
@@ -181,7 +182,7 @@ window.TelasImp = function (ctx) {
         estado.cats.filter(function (k) { return k.tipo === 'despesa'; }).map(function (k) {
           return '<option value="' + esc(k.id) + '"' + (k.id === x.catId ? ' selected' : '') + '>' + esc(k.nome) + '</option>';
         }).join('') + '</select></div>' +
-        ((c && c.dono_id) ? '' :
+        ((c && c.dono_id) || it.natureza === 'credito' ? '' :
           '<div><label for="imp-p-' + idx + '">De quem é a compra?</label><select id="imp-p-' + idx + '" data-imp-pessoa="' + idx + '">' +
           '<option value="">' + (it.final && i.finais[it.final] ? 'Padrão deste cartão' : 'Minha') + '</option>' +
           '<option value="__minha"' + (x.pessoaId === '__minha' ? ' selected' : '') + '>Minha</option>' +
@@ -200,8 +201,8 @@ window.TelasImp = function (ctx) {
     i.itens.forEach(function (x) {
       if (!x.marcado) return;
       n++;
-      soma += Math.round(x.it.valor * 100);
-      if (i.futuras) futuras += Math.max(0, x.it.parcelas_total - x.it.parcela_numero);
+      soma += (x.it.natureza === 'credito' ? -1 : 1) * Math.round(x.it.valor * 100);
+      if (x.it.natureza === 'compra' && i.futuras) futuras += Math.max(0, x.it.parcelas_total - x.it.parcela_numero);
     });
     return { n: n, soma: soma / 100, futuras: futuras };
   }
@@ -212,7 +213,8 @@ window.TelasImp = function (ctx) {
     var c = cartao(i.cartaoId);
     var temParcelas = i.itens.some(function (x) { return x.it.natureza === 'compra' && x.it.parcelas_total > x.it.parcela_numero; });
     var compras = i.itens.filter(function (x) { return x.it.natureza === 'compra'; });
-    var somaCompras = compras.reduce(function (s, x) { return s + Math.round(x.it.valor * 100); }, 0) / 100;
+    var creditos = i.itens.filter(function (x) { return x.it.natureza === 'credito'; });
+    var somaCompras = (compras.reduce(function (s, x) { return s + Math.round(x.it.valor * 100); }, 0) - creditos.reduce(function (s, x) { return s + Math.round(x.it.valor * 100); }, 0)) / 100;
 
     var html = cabecalho('Passo 2 de 2') + '<section class="cartao pilha">' +
       '<div class="linha-sp"><strong>' + esc(c ? c.nome : 'Escolha o cartão') + '</strong><span class="suave pequeno">' + (r.formato === 'inter' ? 'Arquivo do Inter' : 'Fatura do PagBank') + '</span></div>' +
@@ -248,7 +250,7 @@ window.TelasImp = function (ctx) {
   function telaFeito() {
     var f = imp().feito;
     return cabecalho('Pronto') + '<section class="cartao pilha"><h2 class="sub">Fatura importada</h2>' +
-      '<p>' + f.compras + (f.compras === 1 ? ' compra importada' : ' compras importadas') + (f.futuras ? ', mais ' + f.futuras + ' parcelas dos próximos meses' : '') + '.</p>' +
+      '<p>' + f.compras + (f.compras === 1 ? ' compra importada' : ' compras importadas') + (f.futuras ? ', mais ' + f.futuras + ' parcelas dos próximos meses' : '') + (f.estornos ? ' e ' + f.estornos + (f.estornos === 1 ? ' estorno' : ' estornos') : '') + '.</p>' +
       (f.deOutros ? '<p class="suave">' + f.deOutros + ' ' + (f.deOutros === 1 ? 'compra é' : 'compras são') + ' de outras pessoas e foram para Acertos.</p>' : '') +
       '<button type="button" class="botao" data-acao="imp-fim">Ver cartões</button></section>';
   }
@@ -268,9 +270,19 @@ window.TelasImp = function (ctx) {
     var deOutros = 0;
     var compras = 0;
     var futuras = 0;
+    var estornos = 0;
     i.itens.forEach(function (x) {
-      if (!x.marcado || x.it.natureza !== 'compra') return;
+      if (!x.marcado || (x.it.natureza !== 'compra' && x.it.natureza !== 'credito')) return;
       var it = x.it;
+      if (it.natureza === 'credito') {
+        linhas.push({
+          tipo: 'receita', descricao: x.descricao.trim() || it.descricao, valor: it.valor, data: it.data,
+          mes_competencia: U.primeiroDiaDoMes(it.data), categoria_id: x.catId || null,
+          cartao_id: i.cartaoId, parcela_numero: 1, parcelas_total: 1
+        });
+        estornos++;
+        return;
+      }
       var pessoa = x.pessoaId === '__minha' ? null : pessoaDoItem(x);
       var divide = x.pessoaId && x.pessoaId.indexOf('d:') === 0 ? x.pessoaId.slice(2) : null;
       var grupo = it.parcelas_total > 1 ? uuid() : null;
@@ -295,7 +307,7 @@ window.TelasImp = function (ctx) {
         }
       }
     });
-    return { linhas: linhas, resumo: { compras: compras, futuras: futuras, deOutros: deOutros } };
+    return { linhas: linhas, resumo: { compras: compras, futuras: futuras, deOutros: deOutros, estornos: estornos } };
   }
 
   async function confirmar() {
