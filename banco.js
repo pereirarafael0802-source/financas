@@ -1,0 +1,183 @@
+/*
+ * BANCO.JS - conversa com o Supabase (login e dados).
+ * Nenhuma tela é desenhada aqui: só salvar, ler e apagar.
+ */
+(function (raiz) {
+  'use strict';
+
+  var TABELAS = ['pessoas', 'categorias', 'cartoes', 'recorrentes', 'lancamentos', 'acertos', 'regras_categoria'];
+  var sb = null;
+
+  function iniciar() {
+    if (!raiz.supabase || !raiz.supabase.createClient) throw new Error('supabase-indisponivel');
+    sb = raiz.supabase.createClient(raiz.CONFIG.SUPABASE_URL, raiz.CONFIG.SUPABASE_KEY, {
+      auth: { persistSession: true, autoRefreshToken: true }
+    });
+  }
+
+  // Espera uma chamada ao Supabase e transforma erro em exceção com texto legível.
+  async function ok(promessa) {
+    var r = await promessa;
+    if (r.error) throw new Error(r.error.message || 'Erro desconhecido');
+    return r.data;
+  }
+
+  /* ---------- login ---------- */
+
+  async function sessao() {
+    var r = await sb.auth.getSession();
+    return r.data && r.data.session ? r.data.session : null;
+  }
+
+  async function entrar(email, senha) {
+    var r = await sb.auth.signInWithPassword({ email: email, password: senha });
+    if (r.error) throw new Error(r.error.message);
+    return r.data.session;
+  }
+
+  async function sair() {
+    await sb.auth.signOut();
+  }
+
+  /* ---------- categorias e regras ---------- */
+
+  async function categorias() {
+    var dados = await ok(sb.from('categorias').select('*').order('nome', { ascending: true }));
+    if (!dados || !dados.length) {
+      // primeiro acesso: cria as categorias padrão
+      await ok(sb.rpc('criar_categorias_padrao'));
+      dados = await ok(sb.from('categorias').select('*').order('nome', { ascending: true }));
+    }
+    return dados || [];
+  }
+
+  async function regras() {
+    return (await ok(sb.from('regras_categoria').select('*'))) || [];
+  }
+
+  async function salvarRegra(palavra, categoriaId) {
+    var s = await sessao();
+    if (!s) return;
+    await ok(sb.from('regras_categoria').upsert(
+      { user_id: s.user.id, palavra: palavra, categoria_id: categoriaId },
+      { onConflict: 'user_id,palavra' }
+    ));
+  }
+
+  /* ---------- lançamentos ---------- */
+
+  async function lancamentos(meses) {
+    return (await ok(
+      sb.from('lancamentos').select('*')
+        .in('mes_competencia', meses)
+        .order('data', { ascending: false })
+        .order('criado_em', { ascending: false })
+    )) || [];
+  }
+
+  async function inserir(linhas) {
+    return await ok(sb.from('lancamentos').insert(linhas).select());
+  }
+
+  async function atualizar(id, campos) {
+    await ok(sb.from('lancamentos').update(campos).eq('id', id));
+  }
+
+  async function excluir(coluna, valor) {
+    await ok(sb.from('lancamentos').delete().eq(coluna, valor));
+  }
+
+  // Tudo que tem cartão ou pessoa (de qualquer mês): base das faturas e dos acertos.
+  async function lancamentosRelacionados() {
+    return (await ok(
+      sb.from('lancamentos').select('*')
+        .or('cartao_id.not.is.null,pessoa_id.not.is.null')
+        .order('data', { ascending: false })
+    )) || [];
+  }
+
+  /* ---------- contas fixas (recorrentes) ---------- */
+
+  async function recorrentes() {
+    return (await ok(sb.from('recorrentes').select('*').order('descricao', { ascending: true }))) || [];
+  }
+
+  async function inserirRecorrente(r) {
+    var d = await ok(sb.from('recorrentes').insert([r]).select());
+    return d[0];
+  }
+
+  async function atualizarRecorrente(id, campos) {
+    await ok(sb.from('recorrentes').update(campos).eq('id', id));
+  }
+
+  // Lançamentos que vieram de contas fixas (para saber o que já foi lançado em cada mês).
+  async function lancamentosRecorrentes() {
+    return (await ok(sb.from('lancamentos').select('*').not('recorrente_id', 'is', null))) || [];
+  }
+
+  /* ---------- pessoas e cartões ---------- */
+
+  async function pessoas() {
+    return (await ok(sb.from('pessoas').select('*').order('nome', { ascending: true }))) || [];
+  }
+
+  async function inserirPessoa(nome) {
+    var d = await ok(sb.from('pessoas').insert([{ nome: nome }]).select());
+    return d[0];
+  }
+
+  async function cartoes() {
+    return (await ok(sb.from('cartoes').select('*').order('nome', { ascending: true }))) || [];
+  }
+
+  async function inserirCartao(cartao) {
+    var d = await ok(sb.from('cartoes').insert([cartao]).select());
+    return d[0];
+  }
+
+  async function atualizarCartao(id, campos) {
+    await ok(sb.from('cartoes').update(campos).eq('id', id));
+  }
+
+  /* ---------- acertos (empréstimos e pagamentos entre pessoas) ---------- */
+
+  async function acertos() {
+    return (await ok(
+      sb.from('acertos').select('*')
+        .order('data', { ascending: false })
+        .order('criado_em', { ascending: false })
+    )) || [];
+  }
+
+  async function inserirAcerto(acerto) {
+    await ok(sb.from('acertos').insert([acerto]));
+  }
+
+  async function excluirAcerto(id) {
+    await ok(sb.from('acertos').delete().eq('id', id));
+  }
+
+  /* ---------- backup ---------- */
+
+  async function backup() {
+    var saida = { app: 'financas', versao: 1, gerado_em: new Date().toISOString(), tabelas: {} };
+    for (var i = 0; i < TABELAS.length; i++) {
+      saida.tabelas[TABELAS[i]] = (await ok(sb.from(TABELAS[i]).select('*'))) || [];
+    }
+    return saida;
+  }
+
+  raiz.Banco = {
+    iniciar: iniciar, sessao: sessao, entrar: entrar, sair: sair,
+    categorias: categorias, regras: regras, salvarRegra: salvarRegra,
+    lancamentos: lancamentos, inserir: inserir, atualizar: atualizar, excluir: excluir,
+    lancamentosRelacionados: lancamentosRelacionados,
+    recorrentes: recorrentes, inserirRecorrente: inserirRecorrente, atualizarRecorrente: atualizarRecorrente,
+    lancamentosRecorrentes: lancamentosRecorrentes,
+    pessoas: pessoas, inserirPessoa: inserirPessoa,
+    cartoes: cartoes, inserirCartao: inserirCartao, atualizarCartao: atualizarCartao,
+    acertos: acertos, inserirAcerto: inserirAcerto, excluirAcerto: excluirAcerto,
+    backup: backup
+  };
+})(window);

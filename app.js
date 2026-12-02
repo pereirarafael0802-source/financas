@@ -25,9 +25,15 @@
     pessoas: [],
     cartoes: [],
     acertos: [],
-    relac: []
+    relac: [],
+    recs: [],
+    lancsRec: [],
+    imp: null
   };
   var T = null;
+  var R = null;
+  var AN = null;
+  var I = null;
   var tokenCarga = 0;
   var avisoTimer = null;
 
@@ -164,8 +170,13 @@
       estado.pessoas = await B.pessoas();
       estado.cartoes = await B.cartoes();
       estado.acertos = await B.acertos();
+      estado.recs = await B.recorrentes();
       await carregarRelacionados();
+      var ajustados = 0;
+      try { ajustados = await ajustarCompetencias(); } catch (e) { /* ajuste é um extra: tenta de novo na próxima abertura */ }
+      try { await R.gerar(); } catch (e) { /* lançar contas fixas é um extra: o app abre mesmo assim */ }
       await carregarMes();
+      if (ajustados) aviso('Ajustei o mês de ' + ajustados + (ajustados === 1 ? ' compra' : ' compras') + ' de cartão para o mês do vencimento da fatura');
     } catch (e) {
       estado.erro = mensagemErro(e);
     }
@@ -184,6 +195,23 @@
 
   async function carregarRelacionados() {
     estado.relac = await B.lancamentosRelacionados();
+    estado.lancsRec = await B.lancamentosRecorrentes();
+  }
+
+  // Compras de cartão contam no mês em que a fatura vence. Corrige os lançamentos antigos que ainda estão no mês da compra.
+  async function ajustarCompetencias() {
+    var mudar = [];
+    estado.relac.forEach(function (l) {
+      if (!l.cartao_id || l.recorrente_id) return;
+      var mes = U.competenciaCartao(l.data, cartaoPorId(l.cartao_id));
+      if (mes !== l.mes_competencia) mudar.push({ l: l, mes: mes });
+    });
+    for (var i = 0; i < mudar.length; i += 10) {
+      await Promise.all(mudar.slice(i, i + 10).map(function (x) {
+        return B.atualizar(x.l.id, { mes_competencia: x.mes }).then(function () { x.l.mes_competencia = x.mes; });
+      }));
+    }
+    return mudar.length;
   }
 
   async function recarregar() {
@@ -262,6 +290,7 @@
       '<section class="cartao"><div class="suave pequeno">Despesas</div><div class="valor-medio negativo">− ' + esc(U.formatarBRL(r.despesas)) + '</div>' +
       '<div class="suave mini">' + esc(textoVariacao(r.variacaoDespesas, 'despesa')) + '</div></section></div>';
 
+    html += R.faixaReceber();
     html += T.faixaAcertos();
     html += lembreteBackup();
 
@@ -282,7 +311,9 @@
         '<button type="button" class="link" data-acao="aba" data-aba="lancamentos">Ver todos</button></div>' +
         '<div class="lista">' + estado.lancs.slice(0, 5).map(itemLancamento).join('') + '</div></section>';
     }
-    html += '<button type="button" class="link link-conta" data-acao="aba" data-aba="mais">Conta e backup</button>';
+    html += '<div class="links-fim"><button type="button" class="link" data-acao="abrir-analises">Análises</button>' +
+      '<button type="button" class="link" data-acao="aba" data-aba="contas">Contas fixas</button>' +
+      '<button type="button" class="link link-conta" data-acao="aba" data-aba="mais">Conta e backup</button></div>';
     return html;
   }
 
@@ -290,7 +321,10 @@
     var sub = catNome(l.categoria_id) + ' · ' + U.dataCurta(l.data);
     if (l.parcelas_total > 1) sub += ' · parcela ' + l.parcela_numero + '/' + l.parcelas_total;
     var cartao = l.cartao_id ? estado.cartoes.filter(function (c) { return c.id === l.cartao_id; })[0] : null;
-    if (cartao) sub += ' · ' + cartao.nome;
+    if (cartao) {
+      sub += ' · ' + cartao.nome;
+      if (!cartao.dono_id && l.data.slice(0, 7) !== l.mes_competencia.slice(0, 7)) sub += ' (paga em ' + U.soNomeDoMes(l.mes_competencia).slice(0, 3).toLowerCase() + ')';
+    }
     var pessoa = l.pessoa_id ? estado.pessoas.filter(function (p) { return p.id === l.pessoa_id; })[0] : null;
     if (pessoa) sub += ' · de ' + pessoa.nome;
     var sinal = l.tipo === 'receita' ? '+ ' : '− ';
@@ -354,8 +388,13 @@
     if (estado.aba === 'lancamentos') tela.innerHTML = telaLancamentos();
     else if (estado.aba === 'cartoes') tela.innerHTML = T.telaCartoes();
     else if (estado.aba === 'acertos') tela.innerHTML = T.telaAcertos();
+    else if (estado.aba === 'importar') tela.innerHTML = I.tela();
+    else if (estado.aba === 'analises') tela.innerHTML = AN.tela();
+    else if (estado.aba === 'contas') tela.innerHTML = R.telaContas();
     else if (estado.aba === 'mais') tela.innerHTML = telaMais();
     else tela.innerHTML = telaInicio();
+
+    if (estado.aba === 'importar') I.ligar();
 
     var busca = $('#busca');
     if (busca) {
@@ -383,6 +422,8 @@
       sugeridaId: null,
       cartaoId: editando ? (lanc.cartao_id || null) : null,
       pessoaId: editando ? (lanc.pessoa_id || null) : null,
+      divideId: null,
+      divPct: 50,
       dirty: { desc: editando, valor: editando, cat: editando, data: editando, parc: false, cartao: editando, quem: editando }
     };
     var f = estado.form;
@@ -508,6 +549,19 @@
       if (c && c.dono_id) { f.pessoaId = null; f.dirty.quem = true; }
       pintarExtra();
     });
+    $('#f-extra').addEventListener('click', function (ev) {
+      var d = ev.target.closest('[data-div]');
+      if (!d) return;
+      f.divideId = d.getAttribute('data-div') || null;
+      pintarExtra();
+    });
+    $('#f-extra').addEventListener('input', function (ev) {
+      if (ev.target.id !== 'f-pct') return;
+      var n = Number(String(ev.target.value).replace(',', '.'));
+      f.divPct = isNaN(n) ? 50 : n;
+      atualizarDivisao();
+    });
+    $('#f-valor').addEventListener('input', atualizarDivisao);
     $('#f-extra').addEventListener('click', async function (ev) {
       var b = ev.target.closest('[data-quem]');
       if (!b) return;
@@ -523,6 +577,7 @@
         } catch (e) { $('#f-erro').textContent = mensagemErro(e); }
       } else {
         f.pessoaId = v || null;
+        if (f.pessoaId) f.divideId = null;
       }
       pintarExtra();
     });
@@ -555,7 +610,20 @@
     var f = estado.form;
     var caixa = $('#f-extra');
     if (!caixa) return;
-    if (f.tipo !== 'despesa') { f.cartaoId = null; f.pessoaId = null; caixa.innerHTML = ''; return; }
+    if (f.tipo !== 'despesa') {
+      // Receita pode ser a devolução (estorno) de uma compra no seu cartão: ela abate da fatura em vez de contar como renda.
+      f.pessoaId = null;
+      f.divideId = null;
+      var meus = cartoesAtivos().filter(function (c) { return !c.dono_id; });
+      var escolhido = cartaoPorId(f.cartaoId);
+      if (!escolhido || escolhido.dono_id) f.cartaoId = null;
+      if (!meus.length) { caixa.innerHTML = ''; return; }
+      caixa.innerHTML = '<div><label for="f-cartao">Foi devolução (estorno) em um cartão?</label><select id="f-cartao"><option value="">Não, é dinheiro que recebi</option>' +
+        meus.map(function (c) { return '<option value="' + esc(c.id) + '">' + esc(c.nome) + '</option>'; }).join('') + '</select>' +
+        '<p class="suave mini">Se escolher o cartão, o valor abate da fatura e das suas despesas, e não conta como receita.</p></div>';
+      $('#f-cartao').value = f.cartaoId || '';
+      return;
+    }
     var lista = cartoesAtivos();
     var atual = cartaoPorId(f.cartaoId);
     if (atual && lista.indexOf(atual) === -1) lista.push(atual);
@@ -575,10 +643,33 @@
         }).join('') +
         '<button type="button" class="chip" data-quem="__nova">+ Outra pessoa</button></div>' +
         (f.pessoaId ? '<p class="suave mini">Essa compra não entra nas suas despesas; ela vira um acerto a receber.</p>' : '') + '</div>';
+      if (!f.pessoaId && f.modo !== 'editar' && estado.pessoas.length) {
+        var alvo = estado.pessoas.filter(function (p) { return p.id === f.divideId; })[0];
+        html += '<div><div class="suave pequeno rotulo">Dividir a compra com alguém?</div><div class="chips">' +
+          '<button type="button" class="chip" data-div="" aria-pressed="' + (!alvo) + '">Não</button>' +
+          estado.pessoas.map(function (p) {
+            return '<button type="button" class="chip" data-div="' + esc(p.id) + '" aria-pressed="' + (f.divideId === p.id) + '">' + esc(p.nome) + '</button>';
+          }).join('') + '</div>' +
+          (alvo ? '<div class="margem-sup"><label for="f-pct">Parte de ' + esc(alvo.nome) + ' (%)</label><input id="f-pct" type="text" inputmode="decimal" autocomplete="off" value="' + esc(String(f.divPct).replace('.', ',')) + '"></div>' +
+            '<p id="f-divprev" class="suave mini"></p>' : '') + '</div>';
+      }
     }
     caixa.innerHTML = html;
+    atualizarDivisao();
     var sel = $('#f-cartao');
     if (sel) sel.value = f.cartaoId || '';
+  }
+
+  // "Você: R$ 50,00 · Amanda: R$ 50,00" enquanto digita.
+  function atualizarDivisao() {
+    var f = estado.form;
+    var alvo = $('#f-divprev');
+    if (!alvo || !f.divideId) return;
+    var p = estado.pessoas.filter(function (x) { return x.id === f.divideId; })[0];
+    var v = U.lerValor($('#f-valor').value);
+    if (!p || !(v > 0)) { alvo.textContent = 'Digite o valor da compra para ver quanto fica para cada um.'; return; }
+    var parte = U.partirValor(v, f.divPct);
+    alvo.textContent = 'Você: ' + U.formatarBRL(parte.meu) + ' · ' + p.nome + ': ' + U.formatarBRL(parte.dela) + (f.parcelas > 1 ? ' (valor total, antes de parcelar)' : '');
   }
 
   function pintarTipo() {
@@ -700,11 +791,13 @@
     if (!desc) return { erro: 'Escreva uma descrição.' };
     if (!(valor > 0)) return { erro: 'Informe um valor maior que zero.' };
     if (!U.dataValida(data)) return { erro: 'Escolha uma data válida.' };
-    var cartaoId = f.tipo === 'despesa' ? (f.cartaoId || null) : null;
+    var cartaoId = f.cartaoId || null;
     var pessoaId = f.tipo === 'despesa' ? (f.pessoaId || null) : null;
     var c = cartaoPorId(cartaoId);
     if (c && c.dono_id) pessoaId = null;
-    return { desc: desc, valor: valor, data: data, catId: $('#f-cat').value || null, cartaoId: cartaoId, pessoaId: pessoaId };
+    var divideId = (f.tipo === 'despesa' && f.modo !== 'editar' && !pessoaId && !(c && c.dono_id)) ? (f.divideId || null) : null;
+    if (divideId && !(Number(f.divPct) > 0 && Number(f.divPct) <= 100)) return { erro: 'A parte da outra pessoa precisa ficar entre 0 e 100%.' };
+    return { desc: desc, valor: valor, data: data, catId: $('#f-cat').value || null, cartaoId: cartaoId, pessoaId: pessoaId, divideId: divideId };
   }
 
   async function salvarForm() {
@@ -721,26 +814,34 @@
       if (f.modo === 'editar') {
         await B.atualizar(f.lanc.id, {
           tipo: f.tipo, descricao: dados.desc, valor: dados.valor, data: dados.data,
-          mes_competencia: U.primeiroDiaDoMes(dados.data), categoria_id: dados.catId,
+          mes_competencia: U.competenciaCartao(dados.data, cartaoPorId(dados.cartaoId)), categoria_id: dados.catId,
           cartao_id: dados.cartaoId, pessoa_id: dados.pessoaId
         });
       } else {
         var n = f.parcelas;
         var valores = U.dividirParcelas(dados.valor, n);
         var grupo = n > 1 ? uuid() : null;
-        var linhas = valores.map(function (v, i) {
+        var linhas = [];
+        valores.forEach(function (v, i) {
           var dt = U.somarMeses(dados.data, i);
-          return {
-            tipo: f.tipo, descricao: dados.desc, valor: v, data: dt,
-            mes_competencia: U.primeiroDiaDoMes(dt), categoria_id: dados.catId,
+          var base = {
+            tipo: f.tipo, descricao: dados.desc, data: dt,
+            mes_competencia: U.competenciaCartao(dt, cartaoPorId(dados.cartaoId)), categoria_id: dados.catId,
             parcela_numero: i + 1, parcelas_total: n, grupo_parcelas: grupo,
-            cartao_id: dados.cartaoId, pessoa_id: dados.pessoaId
+            cartao_id: dados.cartaoId
           };
+          if (dados.divideId) {
+            var parte = U.partirValor(v, f.divPct);
+            if (parte.meu > 0) linhas.push(Object.assign({}, base, { valor: parte.meu, pessoa_id: null }));
+            if (parte.dela > 0) linhas.push(Object.assign({}, base, { valor: parte.dela, pessoa_id: dados.divideId }));
+          } else {
+            linhas.push(Object.assign({}, base, { valor: v, pessoa_id: dados.pessoaId }));
+          }
         });
         await B.inserir(linhas);
       }
       await aprender(dados);
-      estado.mes = U.primeiroDiaDoMes(dados.data);
+      estado.mes = U.competenciaCartao(dados.data, cartaoPorId(dados.cartaoId));
       fecharFolha();
       await recarregar();
       aviso(f.modo === 'editar' ? 'Alterações salvas' : 'Lançamento salvo');
@@ -770,7 +871,12 @@
     var l = f.lanc;
     var erro = $('#f-erro');
     var escolha;
-    if (l.parcelas_total > 1 && l.grupo_parcelas) {
+    if (l.recorrente_id && l.mes_competencia === U.primeiroDiaDoMes(U.hojeISO())) {
+      escolha = await perguntar('Excluir conta fixa do mês', 'Este lançamento vem de uma conta fixa. Se você só excluir, ele volta a aparecer quando abrir o app. Para parar de vez, encerre a conta fixa.', [
+        { rotulo: 'Excluir e encerrar a conta fixa', valor: 'encerrar', classe: 'perigo' },
+        { rotulo: 'Cancelar', valor: 'cancelar', classe: 'secundario' }
+      ]);
+    } else if (l.parcelas_total > 1 && l.grupo_parcelas) {
       escolha = await perguntar('Excluir parcelas', 'Esta compra tem ' + l.parcelas_total + ' parcelas. O que você quer excluir?', [
         { rotulo: 'Só esta parcela', valor: 'uma', classe: 'secundario' },
         { rotulo: 'Todas as parcelas', valor: 'todas', classe: 'perigo' },
@@ -784,7 +890,12 @@
     }
     if (escolha === 'cancelar') return;
     try {
-      if (escolha === 'todas') await B.excluir('grupo_parcelas', l.grupo_parcelas);
+      if (escolha === 'encerrar') {
+        await B.atualizarRecorrente(l.recorrente_id, { fim: U.somarDias(U.primeiroDiaDoMes(U.hojeISO()), -1) });
+        estado.recs = await B.recorrentes();
+        await B.excluir('id', l.id);
+      }
+      else if (escolha === 'todas') await B.excluir('grupo_parcelas', l.grupo_parcelas);
       else await B.excluir('id', l.id);
       fecharFolha();
       await recarregar();
@@ -824,6 +935,9 @@
     var acao = alvo.getAttribute('data-acao');
 
     if (T && T.acao(acao, alvo)) return;
+    if (R && R.acao(acao, alvo)) return;
+    if (AN && AN.acao(acao, alvo)) return;
+    if (I && I.acao(acao, alvo)) return;
     if (acao === 'aba') { estado.aba = alvo.getAttribute('data-aba'); desenharTela(); }
     else if (acao === 'mes-ant' || acao === 'mes-prox') {
       estado.mes = U.somarMeses(estado.mes, acao === 'mes-ant' ? -1 : 1);
@@ -849,6 +963,9 @@
       estado.cartoes = [];
       estado.acertos = [];
       estado.relac = [];
+      estado.recs = [];
+      estado.lancsRec = [];
+      estado.imp = null;
       estado.aba = 'inicio';
       telaLogin();
     }
@@ -861,11 +978,15 @@
   /* ---------- início ---------- */
 
   async function iniciar() {
-    T = window.TelasFin({
+    var ferramentas = {
       U: U, B: B, estado: estado, $: $, ICO: ICO,
-      desenharTela: desenharTela, aviso: aviso,
+      desenharTela: desenharTela, aviso: aviso, recarregar: recarregar,
       mensagemErro: mensagemErro, perguntar: perguntar, pedirTexto: pedirTexto, fecharFolha: fecharFolha
-    });
+    };
+    T = window.TelasFin(ferramentas);
+    R = window.TelasRec(ferramentas);
+    AN = window.TelasAna(ferramentas);
+    I = window.TelasImp(ferramentas);
     try {
       B.iniciar();
     } catch (e) {
