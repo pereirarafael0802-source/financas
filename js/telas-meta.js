@@ -29,8 +29,8 @@ window.TelasMeta = function (ctx) {
       meta().erro = '';
     } catch (e) {
       var msg = ctx.mensagemErro(e);
-      meta().erro = /metas/.test(msg) && /(relation|table|schema|exist)/i.test(msg)
-        ? 'A tabela de metas ainda não foi criada no Supabase. Rode o arquivo etapa6.sql no SQL Editor e volte aqui.'
+      meta().erro = /metas/.test(msg) && /(relation|table|schema|exist|cache)/i.test(msg)
+        ? 'Não consegui abrir a tabela de metas. Mensagem do Supabase: ' + msg
         : msg;
     }
     meta().carregando = false;
