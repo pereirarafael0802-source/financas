@@ -158,6 +158,22 @@
     await ok(sb.from('acertos').delete().eq('id', id));
   }
 
+  /* ---------- metas ---------- */
+
+  async function metas() {
+    return (await ok(sb.from('metas').select('*').order('criado_em', { ascending: true }))) || [];
+  }
+  async function inserirMeta(m) {
+    var d = await ok(sb.from('metas').insert([m]).select());
+    return d[0];
+  }
+  async function atualizarMeta(id, campos) {
+    await ok(sb.from('metas').update(campos).eq('id', id));
+  }
+  async function excluirMeta(id) {
+    await ok(sb.from('metas').delete().eq('id', id));
+  }
+
   /* ---------- backup ---------- */
 
   async function backup() {
@@ -165,6 +181,8 @@
     for (var i = 0; i < TABELAS.length; i++) {
       saida.tabelas[TABELAS[i]] = (await ok(sb.from(TABELAS[i]).select('*'))) || [];
     }
+    // metas: se a tabela ainda não foi criada no Supabase, o backup segue sem ela
+    try { saida.tabelas.metas = (await ok(sb.from('metas').select('*'))) || []; } catch (e) { /* tabela ainda não existe */ }
     return saida;
   }
 
@@ -178,6 +196,7 @@
     pessoas: pessoas, inserirPessoa: inserirPessoa,
     cartoes: cartoes, inserirCartao: inserirCartao, atualizarCartao: atualizarCartao,
     acertos: acertos, inserirAcerto: inserirAcerto, excluirAcerto: excluirAcerto,
+    metas: metas, inserirMeta: inserirMeta, atualizarMeta: atualizarMeta, excluirMeta: excluirMeta,
     backup: backup
   };
 })(window);

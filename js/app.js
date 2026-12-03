@@ -34,6 +34,7 @@
   var R = null;
   var AN = null;
   var S = null;
+  var M = null;
   var I = null;
   var tokenCarga = 0;
   var avisoTimer = null;
@@ -314,6 +315,7 @@
         '<div class="lista">' + estado.lancs.slice(0, 5).map(itemLancamento).join('') + '</div></section>';
     }
     html += '<div class="links-fim"><button type="button" class="link" data-acao="abrir-analises">Análises</button>' +
+      '<button type="button" class="link" data-acao="abrir-metas">Metas</button>' +
       '<button type="button" class="link" data-acao="aba" data-aba="contas">Contas fixas</button>' +
       '<button type="button" class="link link-conta" data-acao="aba" data-aba="mais">Conta e backup</button></div>';
     return html;
@@ -370,7 +372,7 @@
       '<button type="button" class="botao" data-acao="backup">Baixar backup (.json)</button></section>' +
       S.secaoHtml() +
       '<section class="cartao"><button type="button" class="botao secundario" data-acao="sair">Sair da conta</button></section>' +
-      '<p class="suave mini centro">Versão 4 · metas e uso sem internet chegam nas próximas etapas.</p>';
+      '<p class="suave mini centro">Versão 5 · uso sem internet chega na próxima etapa.</p>';
   }
 
   function desenharTela() {
@@ -393,6 +395,7 @@
     else if (estado.aba === 'acertos') tela.innerHTML = T.telaAcertos();
     else if (estado.aba === 'importar') tela.innerHTML = I.tela();
     else if (estado.aba === 'analises') tela.innerHTML = AN.tela();
+    else if (estado.aba === 'metas') tela.innerHTML = M.tela();
     else if (estado.aba === 'contas') tela.innerHTML = R.telaContas();
     else if (estado.aba === 'mais') tela.innerHTML = telaMais();
     else tela.innerHTML = telaInicio();
@@ -941,6 +944,7 @@
     if (T && T.acao(acao, alvo)) return;
     if (R && R.acao(acao, alvo)) return;
     if (AN && AN.acao(acao, alvo)) return;
+    if (M && M.acao(acao, alvo)) return;
     if (I && I.acao(acao, alvo)) return;
     if (acao === 'aba') { estado.aba = alvo.getAttribute('data-aba'); desenharTela(); }
     else if (acao === 'mes-ant' || acao === 'mes-prox') {
@@ -994,6 +998,7 @@
     R = window.TelasRec(ferramentas);
     AN = window.TelasAna(ferramentas);
     I = window.TelasImp(ferramentas);
+    M = window.TelasMeta(ferramentas);
     S = window.Seguranca(ferramentas);
     S.vigiar();
     try {
