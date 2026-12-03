@@ -679,7 +679,22 @@
     return saida;
   }
 
+  // Saldo de uma conta em centavos: saldo informado + receitas - despesas lançadas nela desde a data do saldo.
+  // Compras no cartão de crédito não entram (o dinheiro só sai quando a fatura é paga) e datas futuras ainda não valem.
+  function saldoConta(conta, lancs, hoje) {
+    var total = Math.round(Number(conta.saldo_inicial || 0) * 100);
+    var desde = conta.saldo_em || '0000-00-00';
+    (lancs || []).forEach(function (l) {
+      if (l.conta_id !== conta.id || l.cartao_id) return;
+      if (l.data < desde || l.data > hoje) return;
+      var c = Math.round(Number(l.valor) * 100);
+      total += l.tipo === 'receita' ? c : -c;
+    });
+    return total;
+  }
+
   var Util = {
+    saldoConta: saldoConta,
     competenciaCartao: competenciaCartao,
     ehEstorno: ehEstorno,
     previsaoMeses: previsaoMeses, serieMensal: serieMensal,

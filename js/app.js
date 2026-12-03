@@ -11,6 +11,9 @@
 
   var estado = {
     usuario: null,
+    contas: [],
+    lancsConta: [],
+    erroContas: '',
     aba: 'inicio',
     mes: U.primeiroDiaDoMes(U.hojeISO()),
     cats: [],
@@ -35,6 +38,7 @@
   var AN = null;
   var S = null;
   var M = null;
+  var CT = null;
   var I = null;
   var tokenCarga = 0;
   var avisoTimer = null;
@@ -164,7 +168,7 @@
   /* ---------- uso sem internet: cópia dos últimos dados vistos ---------- */
 
   var CH_COPIA = 'financas-copia';
-  var CAMPOS_COPIA = ['cats', 'regras', 'pessoas', 'cartoes', 'acertos', 'recs', 'relac', 'lancsRec', 'lancs', 'anterior', 'mes'];
+  var CAMPOS_COPIA = ['contas', 'lancsConta', 'cats', 'regras', 'pessoas', 'cartoes', 'acertos', 'recs', 'relac', 'lancsRec', 'lancs', 'anterior', 'mes'];
 
   function semInternet(e) {
     var m = (e && e.message) || String(e);
@@ -214,6 +218,7 @@
       estado.acertos = await B.acertos();
       estado.recs = await B.recorrentes();
       await carregarRelacionados();
+      await carregarContas();
       estado.offline = '';
       var ajustados = 0;
       try { ajustados = await ajustarCompetencias(); } catch (e) { /* ajuste é um extra: tenta de novo na próxima abertura */ }
@@ -238,6 +243,22 @@
     estado.lancs = dados.filter(function (l) { return l.mes_competencia === estado.mes; });
     estado.anterior = dados.filter(function (l) { return l.mes_competencia === ant; });
   }
+
+  // Contas e lançamentos por conta: se a tabela ainda não existe, o app segue sem a parte de saldo.
+  async function carregarContas() {
+    try {
+      estado.contas = await B.contas();
+      estado.lancsConta = estado.contas.length ? await B.lancamentosDeContas() : [];
+      estado.erroContas = '';
+    } catch (e) {
+      if (semInternet(e)) throw e;
+      estado.contas = []; estado.lancsConta = [];
+      estado.erroContas = 'Não consegui abrir as contas: ' + mensagemErro(e);
+    }
+  }
+
+  function contasAtivas() { return estado.contas.filter(function (c) { return c.ativo !== false; }); }
+  function contaPadrao() { var l = contasAtivas(); return (l.filter(function (c) { return c.padrao; })[0] || l[0] || {}).id || null; }
 
   async function carregarRelacionados() {
     estado.relac = await B.lancamentosRelacionados();
@@ -264,7 +285,7 @@
     estado.carregando = true;
     estado.erro = '';
     desenharTela();
-    try { await carregarMes(); await carregarRelacionados(); estado.offline = ''; salvarCopia(); } catch (e) { estado.erro = mensagemErro(e); }
+    try { await carregarMes(); await carregarRelacionados(); await carregarContas(); estado.offline = ''; salvarCopia(); } catch (e) { estado.erro = mensagemErro(e); }
     estado.carregando = false;
     desenharTela();
   }
@@ -329,6 +350,7 @@
       html += '<div class="hero-suave">Lance uma receita para ver quanto da renda está comprometida.</div>';
     }
     html += '</section>';
+    html += CT.cartaoInicio();
 
     html += '<div class="duas-colunas">' +
       '<section class="cartao"><div class="suave pequeno">Receitas</div><div class="valor-medio positivo">+ ' + esc(U.formatarBRL(r.receitas)) + '</div>' +
@@ -439,6 +461,7 @@
     else if (estado.aba === 'importar') tela.innerHTML = I.tela();
     else if (estado.aba === 'analises') tela.innerHTML = AN.tela();
     else if (estado.aba === 'metas') tela.innerHTML = M.tela();
+    else if (estado.aba === 'saldos') tela.innerHTML = CT.tela();
     else if (estado.aba === 'contas') tela.innerHTML = R.telaContas();
     else if (estado.aba === 'mais') tela.innerHTML = telaMais();
     else tela.innerHTML = telaInicio();
@@ -471,6 +494,7 @@
       catId: editando ? lanc.categoria_id : null,
       sugeridaId: null,
       cartaoId: editando ? (lanc.cartao_id || null) : null,
+      contaId: editando ? (lanc.conta_id || null) : contaPadrao(),
       pessoaId: editando ? (lanc.pessoa_id || null) : null,
       divideId: null,
       divPct: 50,
@@ -592,6 +616,7 @@
       }
     });
     $('#f-extra').addEventListener('change', function (ev) {
+      if (ev.target.id === 'f-conta') { f.contaId = ev.target.value || null; return; }
       if (ev.target.id !== 'f-cartao') return;
       f.cartaoId = ev.target.value || null;
       f.dirty.cartao = true;
@@ -667,11 +692,13 @@
       var meus = cartoesAtivos().filter(function (c) { return !c.dono_id; });
       var escolhido = cartaoPorId(f.cartaoId);
       if (!escolhido || escolhido.dono_id) f.cartaoId = null;
-      if (!meus.length) { caixa.innerHTML = ''; return; }
+      if (!meus.length) { caixa.innerHTML = htmlConta(); ligarConta(); return; }
       caixa.innerHTML = '<div><label for="f-cartao">Foi devolução (estorno) em um cartão?</label><select id="f-cartao"><option value="">Não, é dinheiro que recebi</option>' +
         meus.map(function (c) { return '<option value="' + esc(c.id) + '">' + esc(c.nome) + '</option>'; }).join('') + '</select>' +
         '<p class="suave mini">Se escolher o cartão, o valor abate da fatura e das suas despesas, e não conta como receita.</p></div>';
       $('#f-cartao').value = f.cartaoId || '';
+      caixa.insertAdjacentHTML('beforeend', htmlConta());
+      ligarConta();
       return;
     }
     var lista = cartoesAtivos();
@@ -704,10 +731,26 @@
             '<p id="f-divprev" class="suave mini"></p>' : '') + '</div>';
       }
     }
-    caixa.innerHTML = html;
+    caixa.innerHTML = html + htmlConta();
     atualizarDivisao();
     var sel = $('#f-cartao');
     if (sel) sel.value = f.cartaoId || '';
+    ligarConta();
+  }
+
+  // "Em qual conta?": só aparece quando não é compra no cartão (no cartão o dinheiro só sai quando a fatura é paga).
+  function htmlConta() {
+    var f = estado.form;
+    var lista = contasAtivas();
+    var atual = estado.contas.filter(function (c) { return c.id === f.contaId; })[0];
+    if (atual && lista.indexOf(atual) === -1) lista.push(atual);
+    if (!lista.length || f.cartaoId) return '';
+    return '<div><label for="f-conta">' + (f.tipo === 'receita' ? 'Entrou em qual conta?' : 'Saiu de qual conta?') + '</label><select id="f-conta"><option value="">Nenhuma (não mexe em saldo)</option>' +
+      lista.map(function (c) { return '<option value="' + esc(c.id) + '">' + esc(c.nome) + '</option>'; }).join('') + '</select></div>';
+  }
+  function ligarConta() {
+    var s = $('#f-conta');
+    if (s) s.value = estado.form.contaId || '';
   }
 
   // "Você: R$ 50,00 · Amanda: R$ 50,00" enquanto digita.
@@ -847,7 +890,8 @@
     if (c && c.dono_id) pessoaId = null;
     var divideId = (f.tipo === 'despesa' && f.modo !== 'editar' && !pessoaId && !(c && c.dono_id)) ? (f.divideId || null) : null;
     if (divideId && !(Number(f.divPct) > 0 && Number(f.divPct) <= 100)) return { erro: 'A parte da outra pessoa precisa ficar entre 0 e 100%.' };
-    return { desc: desc, valor: valor, data: data, catId: $('#f-cat').value || null, cartaoId: cartaoId, pessoaId: pessoaId, divideId: divideId };
+    return { desc: desc, valor: valor, data: data, catId: $('#f-cat').value || null, cartaoId: cartaoId, pessoaId: pessoaId, divideId: divideId,
+      conta: estado.contas.length ? { conta_id: cartaoId ? null : (f.contaId || null) } : {} };
   }
 
   async function salvarForm() {
@@ -862,11 +906,11 @@
     botao.textContent = 'Salvando…';
     try {
       if (f.modo === 'editar') {
-        await B.atualizar(f.lanc.id, {
+        await B.atualizar(f.lanc.id, Object.assign({
           tipo: f.tipo, descricao: dados.desc, valor: dados.valor, data: dados.data,
           mes_competencia: U.competenciaCartao(dados.data, cartaoPorId(dados.cartaoId)), categoria_id: dados.catId,
           cartao_id: dados.cartaoId, pessoa_id: dados.pessoaId
-        });
+        }, dados.conta));
       } else {
         var n = f.parcelas;
         var valores = U.dividirParcelas(dados.valor, n);
@@ -880,6 +924,7 @@
             parcela_numero: i + 1, parcelas_total: n, grupo_parcelas: grupo,
             cartao_id: dados.cartaoId
           };
+          Object.assign(base, dados.conta);
           if (dados.divideId) {
             var parte = U.partirValor(v, f.divPct);
             if (parte.meu > 0) linhas.push(Object.assign({}, base, { valor: parte.meu, pessoa_id: null }));
@@ -989,6 +1034,7 @@
     if (R && R.acao(acao, alvo)) return;
     if (AN && AN.acao(acao, alvo)) return;
     if (M && M.acao(acao, alvo)) return;
+    if (CT && CT.acao(acao, alvo)) return;
     if (I && I.acao(acao, alvo)) return;
     if (acao === 'aba') { estado.aba = alvo.getAttribute('data-aba'); desenharTela(); }
     else if (acao === 'mes-ant' || acao === 'mes-prox') {
@@ -1021,6 +1067,8 @@
     estado.recs = [];
     estado.lancsRec = [];
     estado.imp = null;
+    estado.contas = [];
+    estado.lancsConta = [];
     estado.offline = '';
     apagarCopia();
     estado.aba = 'inicio';
@@ -1038,13 +1086,15 @@
       U: U, B: B, estado: estado, $: $, ICO: ICO,
       desenharTela: desenharTela, aviso: aviso, recarregar: recarregar,
       mensagemErro: mensagemErro, perguntar: perguntar, pedirTexto: pedirTexto, fecharFolha: fecharFolha,
-      fazerBackup: fazerBackup, sair: sairDaConta
+      fazerBackup: fazerBackup, sair: sairDaConta,
+      carregarContas: carregarContas, contasAtivas: contasAtivas, contaPadrao: contaPadrao
     };
     T = window.TelasFin(ferramentas);
     R = window.TelasRec(ferramentas);
     AN = window.TelasAna(ferramentas);
     I = window.TelasImp(ferramentas);
     M = window.TelasMeta(ferramentas);
+    CT = window.TelasConta(ferramentas);
     S = window.Seguranca(ferramentas);
     S.vigiar();
     try {

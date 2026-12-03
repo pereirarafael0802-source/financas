@@ -25,6 +25,11 @@ window.TelasRec = function (ctx) {
       recorrente_id: rec.id, parcela_numero: 1, parcelas_total: 1
     };
   }
+  // Conta fixa paga fora do cartão sai da conta padrão (dá para trocar editando o lançamento).
+  function comConta(linha, contaId) {
+    if (estado.contas && estado.contas.length && !linha.cartao_id) linha.conta_id = contaId === undefined ? ctx.contaPadrao() : (contaId || null);
+    return linha;
+  }
 
   // Lança no mês atual as despesas fixas que ainda não foram lançadas. Devolve quantas criou.
   async function gerar() {
@@ -36,7 +41,7 @@ window.TelasRec = function (ctx) {
       var pend = U.recorrentesDoMes(estado.recs, estado.lancsRec, mes).gerar;
       for (var i = 0; i < pend.length; i++) {
         try {
-          await B.inserir([linhaDe(pend[i], mes, U.dataDaRecorrente(pend[i], mes))]);
+          await B.inserir([comConta(linhaDe(pend[i], mes, U.dataDaRecorrente(pend[i], mes)))]);
           criadas++;
         } catch (e) {
           if (!/duplicate key/i.test(String(e && e.message))) throw e; // outro aparelho já lançou: tudo bem
@@ -72,11 +77,14 @@ window.TelasRec = function (ctx) {
       '<h2 id="tit-folha">Recebi: ' + esc(rec.descricao) + '</h2></header>' +
       '<section class="cartao form-campos">' +
       '<div><label for="r-valor">Valor recebido (R$)</label><input id="r-valor" type="text" inputmode="decimal" autocomplete="off"></div>' +
+      (ctx.contasAtivas().length ? '<div><label for="r-conta">Entrou em qual conta?</label><select id="r-conta"><option value="">Nenhuma (não mexe em saldo)</option>' +
+        ctx.contasAtivas().map(function (c) { return '<option value="' + esc(c.id) + '">' + esc(c.nome) + '</option>'; }).join('') + '</select></div>' : '') +
       '<div><label for="r-data">Data em que caiu</label><input id="r-data" type="date" value="' + U.hojeISO() + '"></div></section>' +
       '<p id="r-erro" class="erro" role="alert"></p>' +
       '<div class="folha-rodape"><button type="button" class="botao" id="r-salvar">Salvar</button></div></section>';
     document.body.classList.add('folha-aberta');
     $('#r-valor').value = U.formatarNumero(rec.valor);
+    if ($('#r-conta')) $('#r-conta').value = ctx.contaPadrao() || '';
 
     $('#r-salvar').addEventListener('click', async function () {
       var valor = U.lerValor($('#r-valor').value);
@@ -91,6 +99,7 @@ window.TelasRec = function (ctx) {
       try {
         var linha = linhaDe(rec, U.primeiroDiaDoMes(data), data);
         linha.valor = valor;
+        comConta(linha, $('#r-conta') ? $('#r-conta').value : undefined);
         await B.inserir([linha]);
         estado.mes = U.primeiroDiaDoMes(data);
         ctx.fecharFolha();

@@ -340,3 +340,6 @@ body.bloqueado { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { .pontos.tremer { animation: none; } }
 
 .nota-offline { margin-bottom: 12px; }
+
+.conta-linha { padding: 2px 0; }
+.apagado { opacity: .6; }

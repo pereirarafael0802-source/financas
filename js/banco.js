@@ -174,6 +174,23 @@
     await ok(sb.from('metas').delete().eq('id', id));
   }
 
+  /* ---------- contas (saldo) ---------- */
+
+  async function contas() {
+    return (await ok(sb.from('contas').select('*').order('criado_em', { ascending: true }))) || [];
+  }
+  async function inserirConta(c) {
+    var d = await ok(sb.from('contas').insert([c]).select());
+    return d[0];
+  }
+  async function atualizarConta(id, campos) {
+    await ok(sb.from('contas').update(campos).eq('id', id));
+  }
+  // Tudo que foi lançado numa conta (de qualquer mês): base do saldo.
+  async function lancamentosDeContas() {
+    return (await ok(sb.from('lancamentos').select('*').not('conta_id', 'is', null))) || [];
+  }
+
   /* ---------- backup ---------- */
 
   async function backup() {
@@ -183,6 +200,7 @@
     }
     // metas: se a tabela ainda não foi criada no Supabase, o backup segue sem ela
     try { saida.tabelas.metas = (await ok(sb.from('metas').select('*'))) || []; } catch (e) { /* tabela ainda não existe */ }
+    try { saida.tabelas.contas = (await ok(sb.from('contas').select('*'))) || []; } catch (e) { /* tabela ainda não existe */ }
     return saida;
   }
 
@@ -197,6 +215,7 @@
     cartoes: cartoes, inserirCartao: inserirCartao, atualizarCartao: atualizarCartao,
     acertos: acertos, inserirAcerto: inserirAcerto, excluirAcerto: excluirAcerto,
     metas: metas, inserirMeta: inserirMeta, atualizarMeta: atualizarMeta, excluirMeta: excluirMeta,
+    contas: contas, inserirConta: inserirConta, atualizarConta: atualizarConta, lancamentosDeContas: lancamentosDeContas,
     backup: backup
   };
 })(window);
