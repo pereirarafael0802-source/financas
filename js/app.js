@@ -13,6 +13,8 @@
     usuario: null,
     contas: [],
     lancsConta: [],
+    movs: [],
+    movsOk: false,
     erroContas: '',
     aba: 'inicio',
     mes: U.primeiroDiaDoMes(U.hojeISO()),
@@ -168,7 +170,7 @@
   /* ---------- uso sem internet: cópia dos últimos dados vistos ---------- */
 
   var CH_COPIA = 'financas-copia';
-  var CAMPOS_COPIA = ['contas', 'lancsConta', 'cats', 'regras', 'pessoas', 'cartoes', 'acertos', 'recs', 'relac', 'lancsRec', 'lancs', 'anterior', 'mes'];
+  var CAMPOS_COPIA = ['contas', 'lancsConta', 'movs', 'movsOk', 'cats', 'regras', 'pessoas', 'cartoes', 'acertos', 'recs', 'relac', 'lancsRec', 'lancs', 'anterior', 'mes'];
 
   function semInternet(e) {
     var m = (e && e.message) || String(e);
@@ -250,9 +252,11 @@
       estado.contas = await B.contas();
       estado.lancsConta = estado.contas.length ? await B.lancamentosDeContas() : [];
       estado.erroContas = '';
+      try { estado.movs = await B.movimentos(); estado.movsOk = true; }
+      catch (e2) { if (semInternet(e2)) throw e2; estado.movs = []; estado.movsOk = false; }
     } catch (e) {
       if (semInternet(e)) throw e;
-      estado.contas = []; estado.lancsConta = [];
+      estado.contas = []; estado.lancsConta = []; estado.movs = []; estado.movsOk = false;
       estado.erroContas = 'Não consegui abrir as contas: ' + mensagemErro(e);
     }
   }
@@ -1069,6 +1073,7 @@
     estado.imp = null;
     estado.contas = [];
     estado.lancsConta = [];
+    estado.movs = [];
     estado.offline = '';
     apagarCopia();
     estado.aba = 'inicio';

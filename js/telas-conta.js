@@ -13,7 +13,9 @@ window.TelasConta = function (ctx) {
 
   function brl(c) { return esc(U.formatarBRL(c / 100)); }
   function achar(id) { return estado.contas.filter(function (c) { return c.id === id; })[0]; }
-  function saldoDe(c) { return U.saldoConta(c, estado.lancsConta, U.hojeISO()); }
+  function saldoDe(c) { return U.saldoConta(c, estado.lancsConta, U.hojeISO(), { movs: estado.movs, acertos: estado.acertos }); }
+  function nomeConta(id) { var c = achar(id); return c ? c.nome : '—'; }
+  function nomeCartao(id) { var c = estado.cartoes.filter(function (x) { return x.id === id; })[0]; return c ? c.nome : 'cartão'; }
 
   function total() {
     return estado.contas.filter(function (c) { return c.ativo !== false; }).reduce(function (s, c) { return s + saldoDe(c); }, 0);
@@ -50,6 +52,21 @@ window.TelasConta = function (ctx) {
         '<div class="valor-medio">' + brl(saldoDe(c)) + '</div>' +
         '<button type="button" class="botao secundario pequeno" data-acao="conta-ajustar" data-id="' + esc(c.id) + '">Ajustar saldo</button></section>';
     }).join('');
+    if (estado.movsOk) {
+      html += '<button type="button" class="botao" data-acao="transferir">Transferir entre contas</button>';
+      if (estado.movs.length) {
+        html += '<section class="cartao pilha"><h2 class="sub">Transferências e faturas pagas</h2><div class="lista">' +
+          estado.movs.slice(0, 10).map(function (m) {
+            var texto = m.tipo === 'fatura' ? 'Fatura ' + esc(nomeCartao(m.cartao_id)) + ' paga com ' + esc(nomeConta(m.conta_id))
+              : esc(nomeConta(m.conta_id)) + ' → ' + esc(nomeConta(m.conta_destino_id));
+            return '<button type="button" class="item" data-acao="mov-excluir" data-id="' + esc(m.id) + '" aria-label="Excluir">' +
+              '<span class="item-esq"><span class="item-desc">' + texto + '</span><span class="item-sub">' + esc(U.dataCurta(m.data)) + '</span></span>' +
+              '<span class="item-valor">' + brl(Math.round(Number(m.valor) * 100)) + '</span></button>';
+          }).join('') + '</div><p class="suave mini">Toque em uma linha para excluir.</p></section>';
+      }
+    } else {
+      html += '<p class="suave mini centro">Para transferir entre contas e pagar faturas, rode o arquivo etapa8.sql no Supabase.</p>';
+    }
     html += '<button type="button" class="botao secundario" data-acao="conta-nova">Nova conta</button>' +
       '<p class="suave mini centro">Primeiro, toque em <strong>Ajustar saldo</strong> em cada conta e digite quanto tem nela hoje. ' +
       'A partir daí, cada lançamento sem cartão soma ou tira da conta escolhida. Compras no cartão de crédito só tiram dinheiro quando a fatura é paga.</p>';
@@ -137,7 +154,76 @@ window.TelasConta = function (ctx) {
     $('#ct-nome').focus();
   }
 
+  function opcoesContas(selecionada, excluir) {
+    return ctx.contasAtivas().filter(function (c) { return c.id !== excluir; }).map(function (c) {
+      return '<option value="' + esc(c.id) + '"' + (c.id === selecionada ? ' selected' : '') + '>' + esc(c.nome) + '</option>';
+    }).join('');
+  }
+
+  async function salvarMov(mov, msg) {
+    var botao = $('#ct-salvar'); botao.disabled = true; botao.textContent = 'Salvando…';
+    try {
+      await B.inserirMovimento(mov);
+      await atualizarTudo(msg);
+    } catch (e) { $('#ct-erro').textContent = ctx.mensagemErro(e); botao.disabled = false; botao.textContent = 'Salvar'; }
+  }
+
+  function formFatura(cartaoId, vence, total) {
+    folha('Paguei a fatura: ' + nomeCartao(cartaoId),
+      '<section class="cartao form-campos"><p class="suave">Fatura que vence em ' + esc(U.dataCurta(vence)) + '.</p>' +
+      '<div><label for="mv-valor">Valor pago (R$)</label><input id="mv-valor" type="text" inputmode="decimal" autocomplete="off"></div>' +
+      '<div><label for="mv-conta">Paguei com qual conta?</label><select id="mv-conta">' + opcoesContas(ctx.contaPadrao()) + '</select></div>' +
+      '<div><label for="mv-data">Data do pagamento</label><input id="mv-data" type="date" value="' + U.hojeISO() + '"></div></section>',
+      '<button type="button" class="botao" id="ct-salvar">Salvar</button>');
+    $('#mv-valor').value = U.formatarNumero(total);
+    $('#ct-salvar').addEventListener('click', function () {
+      var v = U.lerValor($('#mv-valor').value), data = $('#mv-data').value, conta = $('#mv-conta').value;
+      var erro = $('#ct-erro'); erro.textContent = '';
+      if (!(v > 0)) { erro.textContent = 'Informe um valor maior que zero.'; return; }
+      if (!U.dataValida(data)) { erro.textContent = 'Escolha uma data válida.'; return; }
+      if (!conta) { erro.textContent = 'Escolha a conta.'; return; }
+      salvarMov({ tipo: 'fatura', data: data, valor: v, conta_id: conta, cartao_id: cartaoId, vence: vence, descricao: 'Fatura ' + nomeCartao(cartaoId) }, 'Pagamento da fatura registrado');
+    });
+    $('#mv-valor').focus();
+  }
+
+  function formTransferir() {
+    var ativas = ctx.contasAtivas();
+    if (ativas.length < 2) { ctx.aviso('Você precisa de pelo menos duas contas ativas.'); return; }
+    var de = ctx.contaPadrao();
+    folha('Transferir entre contas',
+      '<section class="cartao form-campos">' +
+      '<div><label for="mv-de">De qual conta sai?</label><select id="mv-de">' + opcoesContas(de) + '</select></div>' +
+      '<div><label for="mv-para">Para qual conta vai?</label><select id="mv-para">' + opcoesContas(null, de) + '</select></div>' +
+      '<div><label for="mv-valor">Valor (R$)</label><input id="mv-valor" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00"></div>' +
+      '<div><label for="mv-data">Data</label><input id="mv-data" type="date" value="' + U.hojeISO() + '"></div></section>',
+      '<button type="button" class="botao" id="ct-salvar">Salvar</button>');
+    $('#mv-de').addEventListener('change', function () { $('#mv-para').innerHTML = opcoesContas(null, this.value); });
+    $('#ct-salvar').addEventListener('click', function () {
+      var v = U.lerValor($('#mv-valor').value), data = $('#mv-data').value, de2 = $('#mv-de').value, para = $('#mv-para').value;
+      var erro = $('#ct-erro'); erro.textContent = '';
+      if (!(v > 0)) { erro.textContent = 'Informe um valor maior que zero.'; return; }
+      if (!U.dataValida(data)) { erro.textContent = 'Escolha uma data válida.'; return; }
+      if (!de2 || !para || de2 === para) { erro.textContent = 'Escolha duas contas diferentes.'; return; }
+      salvarMov({ tipo: 'transferencia', data: data, valor: v, conta_id: de2, conta_destino_id: para, descricao: null }, 'Transferência registrada');
+    });
+    $('#mv-valor').focus();
+  }
+
+  async function excluirMov(id) {
+    var m = estado.movs.filter(function (x) { return x.id === id; })[0];
+    if (!m) return;
+    var r = await ctx.perguntar('Excluir lançamento?', (m.tipo === 'fatura' ? 'O pagamento da fatura de ' : 'A transferência de ') + U.formatarBRL(m.valor) + ' será apagado e o saldo das contas volta ao que era.', [
+      { valor: 'sim', rotulo: 'Excluir', classe: 'perigo' }, { valor: 'nao', rotulo: 'Cancelar' }]);
+    if (r !== 'sim') return;
+    try { await B.excluirMovimento(id); await ctx.recarregar(); ctx.aviso('Excluído'); }
+    catch (e) { ctx.aviso(ctx.mensagemErro(e)); }
+  }
+
   function acao(nome, alvo) {
+    if (nome === 'transferir') { formTransferir(); return true; }
+    if (nome === 'pagar-fatura') { formFatura(alvo.getAttribute('data-cartao'), alvo.getAttribute('data-vence'), Number(alvo.getAttribute('data-valor'))); return true; }
+    if (nome === 'mov-excluir') { excluirMov(alvo.getAttribute('data-id')); return true; }
     if (nome === 'abrir-saldos') { estado.aba = 'saldos'; ctx.desenharTela(); return true; }
     if (nome === 'conta-nova') { formConta(null); return true; }
     if (nome === 'conta-editar') { var c = achar(alvo.getAttribute('data-id')); if (c) formConta(c); return true; }

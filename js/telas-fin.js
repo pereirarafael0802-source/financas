@@ -52,7 +52,11 @@ window.TelasFin = function (ctx) {
   /* ---------- tela Cartões ---------- */
 
   function cartaoProprio(c, hoje) {
-    var r = U.faturasDoCartao(c, estado.relac, hoje);
+    var pagos = {};
+    (estado.movs || []).forEach(function (m) {
+      if (m.tipo === 'fatura' && m.cartao_id === c.id && m.vence) pagos[m.vence] = (pagos[m.vence] || 0) + Math.round(Number(m.valor) * 100);
+    });
+    var r = U.faturasDoCartao(c, estado.relac, hoje, pagos);
     var limite = Number(c.limite) || 0;
     var html = '<section class="cartao pilha"><div class="cartao-topo"><div class="linha-nome"><h2 class="nome-cartao">' + esc(c.nome) +
       '</h2><span class="badge">Seu cartão</span></div><span class="suave pequeno">' +
@@ -71,7 +75,10 @@ window.TelasFin = function (ctx) {
     }
     r.faturas.slice(0, 3).forEach(function (f) {
       html += '<div class="fatura"><div><div class="fatura-titulo">Fatura que vence em ' + U.dataCurta(f.vence) + '</div>' +
-        '<div class="suave mini">' + (f.fechada ? 'Fechada em ' : 'Fecha em ') + U.dataCurta(f.fecha) + '</div></div><strong>' + brl(f.total) + '</strong></div>';
+        '<div class="suave mini">' + (f.fechada ? 'Fechada em ' : 'Fecha em ') + U.dataCurta(f.fecha) + (f.paga ? ' · <span class="positivo">Paga</span>' : '') + '</div></div><strong>' + brl(f.total) + '</strong></div>';
+      if (!f.paga && f.total > 0 && estado.movsOk && estado.contas.length) {
+        html += '<button type="button" class="botao secundario pequeno" data-acao="pagar-fatura" data-cartao="' + esc(c.id) + '" data-vence="' + esc(f.vence) + '" data-valor="' + f.total + '">Paguei esta fatura</button>';
+      }
       if (f.deOutros > 0) html += '<div class="nota">' + brl(f.deOutros) + ' desta fatura são de outras pessoas</div>';
     });
     html += '<button type="button" class="botao secundario pequeno" data-acao="editar-cartao" data-id="' + esc(c.id) + '">Editar cartão</button></section>';
@@ -183,14 +190,14 @@ window.TelasFin = function (ctx) {
     if (!item) return;
     emAndamento[id] = true;
     try {
-      await B.inserirAcerto({
+      await B.inserirAcerto(Object.assign({
         pessoa_id: item.pessoa_id,
         tipo: item.direcao === 'receber' ? 'pagamento_recebido' : 'pagamento_enviado',
         valor: item.lanc.valor,
         data: U.hojeISO(),
         descricao: item.lanc.descricao,
         lancamento_id: item.lanc.id
-      });
+      }, estado.movsOk && ctx.contaPadrao() ? { conta_id: ctx.contaPadrao() } : {}));
       estado.acertos = await B.acertos();
       ctx.desenharTela();
       ctx.aviso(item.direcao === 'receber' ? 'Recebimento registrado' : 'Pagamento registrado');
@@ -249,10 +256,13 @@ window.TelasFin = function (ctx) {
       opcoes.map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === tipo ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</select></div>' +
       '<div><label for="a-valor">Valor (R$)</label><input id="a-valor" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00"></div>' +
       '<div><label for="a-data">Data</label><input id="a-data" type="date" value="' + U.hojeISO() + '"></div>' +
+      (estado.movsOk && ctx.contasAtivas().length ? '<div><label for="a-conta">Em qual conta?</label><select id="a-conta"><option value="">Nenhuma (não mexe em saldo)</option>' +
+        ctx.contasAtivas().map(function (c) { return '<option value="' + esc(c.id) + '">' + esc(c.nome) + '</option>'; }).join('') + '</select></div>' : '') +
       '<div><label for="a-desc">Observação (opcional)</label><input id="a-desc" type="text" autocomplete="off"></div></section>' +
       '<p id="a-erro" class="erro" role="alert"></p>' +
       '<div class="folha-rodape"><button type="button" class="botao" id="a-salvar">Salvar</button></div></section>';
     document.body.classList.add('folha-aberta');
+    if ($('#a-conta')) $('#a-conta').value = ctx.contaPadrao() || '';
     $('#a-valor').focus();
 
     $('#a-salvar').addEventListener('click', async function () {
@@ -266,7 +276,9 @@ window.TelasFin = function (ctx) {
       botao.disabled = true;
       botao.textContent = 'Salvando…';
       try {
-        await B.inserirAcerto({ pessoa_id: pessoaId, tipo: $('#a-tipo').value, valor: valor, data: data, descricao: $('#a-desc').value.trim() || null });
+        var novo = { pessoa_id: pessoaId, tipo: $('#a-tipo').value, valor: valor, data: data, descricao: $('#a-desc').value.trim() || null };
+        if ($('#a-conta')) novo.conta_id = $('#a-conta').value || null;
+        await B.inserirAcerto(novo);
         estado.acertos = await B.acertos();
         ctx.fecharFolha();
         ctx.desenharTela();

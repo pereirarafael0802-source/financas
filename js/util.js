@@ -319,7 +319,8 @@
   }
 
   // Faturas ainda não vencidas de um cartão seu (assume que fatura vencida já foi paga).
-  function faturasDoCartao(cartao, lancs, hoje) {
+  function faturasDoCartao(cartao, lancs, hoje, pagos) {
+    pagos = pagos || {};
     if (!cartao.dia_fechamento || !cartao.dia_vencimento) return { faturas: [], usado: 0 };
     var mapa = {};
     lancs.forEach(function (l) {
@@ -334,9 +335,11 @@
     });
     var lista = Object.keys(mapa).sort().map(function (k) {
       var x = mapa[k];
-      return { fecha: x.fecha, vence: x.vence, total: x.total / 100, deOutros: x.deOutros / 100, qtd: x.qtd, fechada: hoje >= x.fecha };
+      var paga = x.total > 0 && (pagos[x.vence] || 0) >= x.total;
+      return { fecha: x.fecha, vence: x.vence, total: x.total / 100, deOutros: x.deOutros / 100, qtd: x.qtd, fechada: hoje >= x.fecha, paga: paga };
     });
-    var usado = lista.reduce(function (s, x) { return s + Math.round(x.total * 100); }, 0) / 100;
+    // fatura já paga libera o limite do cartão
+    var usado = lista.reduce(function (s, x) { return s + (x.paga ? 0 : Math.round(x.total * 100)); }, 0) / 100;
     return { faturas: lista, usado: usado };
   }
 
@@ -681,7 +684,7 @@
 
   // Saldo de uma conta em centavos: saldo informado + receitas - despesas lançadas nela desde a data do saldo.
   // Compras no cartão de crédito não entram (o dinheiro só sai quando a fatura é paga) e datas futuras ainda não valem.
-  function saldoConta(conta, lancs, hoje) {
+  function saldoConta(conta, lancs, hoje, extras) {
     var total = Math.round(Number(conta.saldo_inicial || 0) * 100);
     var desde = conta.saldo_em || '0000-00-00';
     (lancs || []).forEach(function (l) {
@@ -689,6 +692,18 @@
       if (l.data < desde || l.data > hoje) return;
       var c = Math.round(Number(l.valor) * 100);
       total += l.tipo === 'receita' ? c : -c;
+    });
+    extras = extras || {};
+    (extras.movs || []).forEach(function (m) {
+      if (m.data < desde || m.data > hoje) return;
+      var c = Math.round(Number(m.valor) * 100);
+      if (m.conta_id === conta.id) total -= c;                                        // transferência enviada ou fatura paga
+      if (m.tipo === 'transferencia' && m.conta_destino_id === conta.id) total += c;  // transferência recebida
+    });
+    (extras.acertos || []).forEach(function (a) {
+      if (a.conta_id !== conta.id || a.data < desde || a.data > hoje) return;
+      var c = Math.round(Number(a.valor) * 100);
+      total += (a.tipo === 'emprestimo_recebido' || a.tipo === 'pagamento_recebido') ? c : -c;
     });
     return total;
   }

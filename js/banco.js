@@ -191,6 +191,18 @@
     return (await ok(sb.from('lancamentos').select('*').not('conta_id', 'is', null))) || [];
   }
 
+  /* ---------- movimentos (transferências e faturas pagas) ---------- */
+
+  async function movimentos() {
+    return (await ok(sb.from('movimentos').select('*').order('data', { ascending: false }).order('criado_em', { ascending: false }))) || [];
+  }
+  async function inserirMovimento(m) {
+    await ok(sb.from('movimentos').insert([m]));
+  }
+  async function excluirMovimento(id) {
+    await ok(sb.from('movimentos').delete().eq('id', id));
+  }
+
   /* ---------- backup ---------- */
 
   async function backup() {
@@ -200,6 +212,7 @@
     }
     // metas: se a tabela ainda não foi criada no Supabase, o backup segue sem ela
     try { saida.tabelas.metas = (await ok(sb.from('metas').select('*'))) || []; } catch (e) { /* tabela ainda não existe */ }
+    try { saida.tabelas.movimentos = (await ok(sb.from('movimentos').select('*'))) || []; } catch (e) { /* tabela ainda não existe */ }
     try { saida.tabelas.contas = (await ok(sb.from('contas').select('*'))) || []; } catch (e) { /* tabela ainda não existe */ }
     return saida;
   }
@@ -216,6 +229,7 @@
     acertos: acertos, inserirAcerto: inserirAcerto, excluirAcerto: excluirAcerto,
     metas: metas, inserirMeta: inserirMeta, atualizarMeta: atualizarMeta, excluirMeta: excluirMeta,
     contas: contas, inserirConta: inserirConta, atualizarConta: atualizarConta, lancamentosDeContas: lancamentosDeContas,
+    movimentos: movimentos, inserirMovimento: inserirMovimento, excluirMovimento: excluirMovimento,
     backup: backup
   };
 })(window);
