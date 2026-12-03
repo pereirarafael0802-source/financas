@@ -161,6 +161,46 @@
       '<div id="aviso" class="aviso" role="status" aria-live="polite"></div>';
   }
 
+  /* ---------- uso sem internet: cópia dos últimos dados vistos ---------- */
+
+  var CH_COPIA = 'financas-copia';
+  var CAMPOS_COPIA = ['cats', 'regras', 'pessoas', 'cartoes', 'acertos', 'recs', 'relac', 'lancsRec', 'lancs', 'anterior', 'mes'];
+
+  function semInternet(e) {
+    var m = (e && e.message) || String(e);
+    return /failed to fetch|networkerror|load failed|network request failed|sem conexão/i.test(m);
+  }
+
+  function salvarCopia() {
+    try {
+      var c = { quando: new Date().toISOString(), usuario: estado.usuario ? { id: estado.usuario.id, email: estado.usuario.email } : null };
+      CAMPOS_COPIA.forEach(function (k) { c[k] = estado[k]; });
+      localStorage.setItem(CH_COPIA, JSON.stringify(c));
+    } catch (e) { /* sem espaço ou sem armazenamento: o app segue normal, só não abre offline */ }
+  }
+
+  function lerCopia() {
+    try { var c = JSON.parse(localStorage.getItem(CH_COPIA) || 'null'); return c && c.quando ? c : null; } catch (e) { return null; }
+  }
+
+  function apagarCopia() { try { localStorage.removeItem(CH_COPIA); } catch (e) { /* tudo bem */ } }
+
+  // Troca os dados da tela pela última cópia. Devolve false se não existe cópia.
+  function usarCopia() {
+    var c = lerCopia();
+    if (!c) return false;
+    CAMPOS_COPIA.forEach(function (k) { if (c[k] !== undefined) estado[k] = c[k]; });
+    if (!estado.usuario && c.usuario) estado.usuario = c.usuario;
+    estado.offline = c.quando;
+    return true;
+  }
+
+  function faixaOffline() {
+    var q = new Date(estado.offline);
+    var quando = q.toLocaleDateString('pt-BR') + ' às ' + q.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    return '<div class="nota nota-offline" role="status">Sem internet. Você está vendo os dados de ' + esc(quando) + '. Para lançar ou alterar algo, espere a conexão voltar.</div>';
+  }
+
   async function abrirApp() {
     desenharShell();
     estado.carregando = true;
@@ -174,14 +214,17 @@
       estado.acertos = await B.acertos();
       estado.recs = await B.recorrentes();
       await carregarRelacionados();
+      estado.offline = '';
       var ajustados = 0;
       try { ajustados = await ajustarCompetencias(); } catch (e) { /* ajuste é um extra: tenta de novo na próxima abertura */ }
       try { await R.gerar(); } catch (e) { /* lançar contas fixas é um extra: o app abre mesmo assim */ }
       await carregarMes();
+      salvarCopia();
       try { await S.backupAutomatico(); } catch (e) { /* o aviso de backup na tela Início continua valendo */ }
       if (ajustados) aviso('Ajustei o mês de ' + ajustados + (ajustados === 1 ? ' compra' : ' compras') + ' de cartão para o mês do vencimento da fatura');
     } catch (e) {
-      estado.erro = mensagemErro(e);
+      if (semInternet(e) && usarCopia()) { aviso('Sem internet: mostrando os últimos dados'); }
+      else estado.erro = mensagemErro(e);
     }
     estado.carregando = false;
     desenharTela();
@@ -221,7 +264,7 @@
     estado.carregando = true;
     estado.erro = '';
     desenharTela();
-    try { await carregarMes(); await carregarRelacionados(); } catch (e) { estado.erro = mensagemErro(e); }
+    try { await carregarMes(); await carregarRelacionados(); estado.offline = ''; salvarCopia(); } catch (e) { estado.erro = mensagemErro(e); }
     estado.carregando = false;
     desenharTela();
   }
@@ -400,6 +443,7 @@
     else if (estado.aba === 'mais') tela.innerHTML = telaMais();
     else tela.innerHTML = telaInicio();
 
+    if (estado.offline) tela.insertAdjacentHTML('afterbegin', faixaOffline());
     if (estado.aba === 'importar') I.ligar();
 
     var busca = $('#busca');
@@ -951,7 +995,7 @@
       estado.mes = U.somarMeses(estado.mes, acao === 'mes-ant' ? -1 : 1);
       await recarregar();
     }
-    else if (acao === 'novo') abrirFolha(null);
+    else if (acao === 'novo') { if (estado.offline) aviso('Sem internet: só dá para lançar quando a conexão voltar.'); else abrirFolha(null); }
     else if (acao === 'editar') {
       var l = estado.lancs.filter(function (x) { return x.id === alvo.getAttribute('data-id'); })[0];
       if (l) abrirFolha(l);
@@ -977,6 +1021,8 @@
     estado.recs = [];
     estado.lancsRec = [];
     estado.imp = null;
+    estado.offline = '';
+    apagarCopia();
     estado.aba = 'inicio';
     telaLogin();
   }
@@ -1008,12 +1054,18 @@
       return;
     }
     try {
-      var s = await B.sessao();
-      if (s) { estado.usuario = s.user; if (await S.bloquear()) await abrirApp(); }
+      var s = null;
+      var falhaRede = navigator.onLine === false;
+      try { s = await B.sessao(); } catch (e) { s = null; if (semInternet(e)) falhaRede = true; }
+      if (!s && falhaRede && lerCopia()) s = { user: lerCopia().usuario };
+      if (s && s.user) { estado.usuario = s.user; if (await S.bloquear()) await abrirApp(); }
       else telaLogin();
     } catch (e) {
       telaLogin();
     }
+    window.addEventListener('online', function () {
+      if (estado.offline && estado.usuario) { aviso('A internet voltou'); abrirApp(); }
+    });
     if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
       navigator.serviceWorker.register('./service-worker.js').catch(function () { /* app funciona sem isso */ });
     }

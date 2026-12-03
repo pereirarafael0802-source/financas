@@ -338,3 +338,5 @@ body.bloqueado { overflow: hidden; }
 .tecla:active { background: var(--acento); color: var(--acento-texto); }
 .tecla-apagar { font-size: 22px; background: transparent; border-color: transparent; }
 @media (prefers-reduced-motion: reduce) { .pontos.tremer { animation: none; } }
+
+.nota-offline { margin-bottom: 12px; }
