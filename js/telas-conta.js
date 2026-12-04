@@ -29,7 +29,15 @@ window.TelasConta = function (ctx) {
 
   // Cartão que aparece no Início.
   function cartaoInicio() {
-    if (!estado.contas.length) return '';
+    if (!estado.contas.length) {
+      if (estado.erroContas) return '';
+      // primeiro acesso: guia curto para montar o app
+      return '<section class="cartao pilha"><h2 class="sub">Primeiros passos</h2>' +
+        '<p class="suave">Monte o app do seu jeito, em 3 passos rápidos:</p>' +
+        '<button type="button" class="botao" data-acao="abrir-saldos">1. Cadastrar minhas contas e saldos</button>' +
+        '<button type="button" class="botao secundario" data-acao="aba" data-aba="cartoes">2. Cadastrar meus cartões de crédito</button>' +
+        '<button type="button" class="botao secundario" data-acao="abrir-cadastros">3. Cadastrar pessoas e categorias</button></section>';
+    }
     var ativas = estado.contas.filter(function (c) { return c.ativo !== false; });
     return '<section class="cartao pilha"><div class="topo-secao"><h2 class="sub">Saldo nas contas</h2>' +
       '<button type="button" class="link" data-acao="abrir-saldos">Ver contas</button></div>' +
@@ -41,7 +49,9 @@ window.TelasConta = function (ctx) {
     var html = '<header class="topo"><div><div class="suave pequeno">Onde está o seu dinheiro</div><h1 class="titulo-mes">Contas</h1></div>' +
       '<div class="topo-botoes"><button type="button" class="redondo" data-acao="aba" data-aba="inicio" aria-label="Voltar ao início">' + ctx.ICO.esq + '</button></div></header>';
     if (!estado.contas.length) {
-      return html + '<p class="erro" role="alert">' + esc(estado.erroContas || 'As contas ainda não foram criadas. Rode o arquivo etapa7.sql no SQL Editor do Supabase.') + '</p>';
+      if (estado.erroContas) return html + '<p class="erro" role="alert">' + esc(estado.erroContas) + '</p>';
+      return html + '<section class="cartao pilha"><p>Cadastre as contas onde você guarda dinheiro (banco, carteira digital, dinheiro vivo).</p>' +
+        '<button type="button" class="botao" data-acao="conta-nova">Cadastrar primeira conta</button></section>';
     }
     var todas = estado.contas.slice();
     html += '<section class="cartao pilha"><div class="suave pequeno">Total</div><div class="valor-medio">' + brl(total()) + '</div></section>';
@@ -119,6 +129,7 @@ window.TelasConta = function (ctx) {
     var editando = !!c;
     folha(editando ? 'Editar conta' : 'Nova conta',
       '<section class="cartao form-campos"><div><label for="ct-nome">Nome da conta</label><input id="ct-nome" type="text" autocomplete="off" placeholder="ex.: Nubank"></div>' +
+      (editando ? '' : '<div><label for="ct-saldo0">Quanto tem nela hoje (R$)</label><input id="ct-saldo0" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00"></div>') +
       (editando ? '<div class="chips"><button type="button" class="chip" id="ct-padrao" aria-pressed="' + (!!c.padrao) + '">Conta padrão</button>' +
         '<button type="button" class="chip" id="ct-ativo" aria-pressed="' + (c.ativo === false) + '">Desativada</button></div>' +
         '<p class="suave mini">A conta padrão já vem escolhida nos lançamentos novos. Conta desativada some das escolhas, mas guarda o histórico.</p>' : '') +
@@ -145,7 +156,10 @@ window.TelasConta = function (ctx) {
           }
           await B.atualizarConta(c.id, { nome: nome, padrao: padrao && ativo, ativo: ativo });
         } else {
-          await B.inserirConta({ nome: nome, saldo_inicial: 0, saldo_em: U.hojeISO(), padrao: estado.contas.length === 0 });
+          var txt0 = $('#ct-saldo0').value.trim();
+          var s0 = txt0 ? U.lerValor(txt0.replace('-', '')) : 0;
+          if (isNaN(s0)) { erro.textContent = 'Saldo inválido.'; botao.disabled = false; botao.textContent = 'Salvar'; return; }
+          await B.inserirConta({ nome: nome, saldo_inicial: /^\s*-/.test(txt0) ? -s0 : s0, saldo_em: U.hojeISO(), padrao: estado.contas.length === 0 });
         }
         await ctx.carregarContas();
         await atualizarTudo('Conta salva');

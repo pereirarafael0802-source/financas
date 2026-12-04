@@ -7,6 +7,9 @@
 
   var TABELAS = ['pessoas', 'categorias', 'cartoes', 'recorrentes', 'lancamentos', 'acertos', 'regras_categoria'];
   var sb = null;
+  var CATEGORIAS_PADRAO = [['Moradia', 'despesa'], ['Alimentação', 'despesa'], ['Transporte', 'despesa'], ['Saúde', 'despesa'], ['Educação', 'despesa'],
+    ['Lazer', 'despesa'], ['Assinaturas', 'despesa'], ['Compras', 'despesa'], ['Contas fixas', 'despesa'], ['Outros', 'despesa'],
+    ['Salário', 'receita'], ['Renda extra', 'receita'], ['Freelances', 'receita'], ['Investimentos', 'receita'], ['Outros recebimentos', 'receita']];
 
   function iniciar() {
     if (!raiz.supabase || !raiz.supabase.createClient) throw new Error('supabase-indisponivel');
@@ -44,9 +47,13 @@
   async function categorias() {
     var dados = await ok(sb.from('categorias').select('*').order('nome', { ascending: true }));
     if (!dados || !dados.length) {
-      // primeiro acesso: cria as categorias padrão
-      await ok(sb.rpc('criar_categorias_padrao'));
+      // primeiro acesso de uma pessoa: cria as categorias padrão
+      try { await ok(sb.rpc('criar_categorias_padrao')); } catch (e) { /* cai no plano B logo abaixo */ }
       dados = await ok(sb.from('categorias').select('*').order('nome', { ascending: true }));
+      if (!dados || !dados.length) {
+        await ok(sb.from('categorias').insert(CATEGORIAS_PADRAO.map(function (c) { return { nome: c[0], tipo: c[1] }; })));
+        dados = await ok(sb.from('categorias').select('*').order('nome', { ascending: true }));
+      }
     }
     return dados || [];
   }
@@ -62,6 +69,17 @@
       { user_id: s.user.id, palavra: palavra, categoria_id: categoriaId },
       { onConflict: 'user_id,palavra' }
     ));
+  }
+
+  async function inserirCategoria(nome, tipo) {
+    var d = await ok(sb.from('categorias').insert([{ nome: nome, tipo: tipo }]).select());
+    return d[0];
+  }
+  async function atualizarCategoria(id, campos) {
+    await ok(sb.from('categorias').update(campos).eq('id', id));
+  }
+  async function excluirCategoria(id) {
+    await ok(sb.from('categorias').delete().eq('id', id));
   }
 
   /* ---------- lançamentos ---------- */
@@ -125,6 +143,13 @@
   async function inserirPessoa(nome) {
     var d = await ok(sb.from('pessoas').insert([{ nome: nome }]).select());
     return d[0];
+  }
+
+  async function atualizarPessoa(id, campos) {
+    await ok(sb.from('pessoas').update(campos).eq('id', id));
+  }
+  async function excluirPessoa(id) {
+    await ok(sb.from('pessoas').delete().eq('id', id));
   }
 
   async function cartoes() {
@@ -230,6 +255,8 @@
     metas: metas, inserirMeta: inserirMeta, atualizarMeta: atualizarMeta, excluirMeta: excluirMeta,
     contas: contas, inserirConta: inserirConta, atualizarConta: atualizarConta, lancamentosDeContas: lancamentosDeContas,
     movimentos: movimentos, inserirMovimento: inserirMovimento, excluirMovimento: excluirMovimento,
+    inserirCategoria: inserirCategoria, atualizarCategoria: atualizarCategoria, excluirCategoria: excluirCategoria,
+    atualizarPessoa: atualizarPessoa, excluirPessoa: excluirPessoa,
     backup: backup
   };
 })(window);

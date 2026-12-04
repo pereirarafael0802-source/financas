@@ -41,6 +41,7 @@
   var S = null;
   var M = null;
   var CT = null;
+  var CD = null;
   var I = null;
   var tokenCarga = 0;
   var avisoTimer = null;
@@ -385,6 +386,7 @@
     }
     html += '<div class="links-fim"><button type="button" class="link" data-acao="abrir-analises">Análises</button>' +
       '<button type="button" class="link" data-acao="abrir-metas">Metas</button>' +
+      '<button type="button" class="link" data-acao="abrir-cadastros">Cadastros</button>' +
       '<button type="button" class="link" data-acao="aba" data-aba="contas">Contas fixas</button>' +
       '<button type="button" class="link link-conta" data-acao="aba" data-aba="mais">Conta e backup</button></div>';
     return html;
@@ -466,6 +468,7 @@
     else if (estado.aba === 'analises') tela.innerHTML = AN.tela();
     else if (estado.aba === 'metas') tela.innerHTML = M.tela();
     else if (estado.aba === 'saldos') tela.innerHTML = CT.tela();
+    else if (estado.aba === 'cadastros') tela.innerHTML = CD.tela();
     else if (estado.aba === 'contas') tela.innerHTML = R.telaContas();
     else if (estado.aba === 'mais') tela.innerHTML = telaMais();
     else tela.innerHTML = telaInicio();
@@ -1039,6 +1042,7 @@
     if (AN && AN.acao(acao, alvo)) return;
     if (M && M.acao(acao, alvo)) return;
     if (CT && CT.acao(acao, alvo)) return;
+    if (CD && CD.acao(acao, alvo)) return;
     if (I && I.acao(acao, alvo)) return;
     if (acao === 'aba') { estado.aba = alvo.getAttribute('data-aba'); desenharTela(); }
     else if (acao === 'mes-ant' || acao === 'mes-prox') {
@@ -1100,6 +1104,7 @@
     I = window.TelasImp(ferramentas);
     M = window.TelasMeta(ferramentas);
     CT = window.TelasConta(ferramentas);
+    CD = window.TelasCad(ferramentas);
     S = window.Seguranca(ferramentas);
     S.vigiar();
     try {
