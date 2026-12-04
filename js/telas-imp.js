@@ -43,7 +43,7 @@ window.TelasImp = function (ctx) {
 
   function escolherCartaoPadrao(formato) {
     var lista = meusCartoes().filter(function (c) { return !c.dono_id; });
-    var alvo = lista.filter(function (c) { return U.semAcento(c.nome).indexOf(formato === 'inter' ? 'inter' : 'pagbank') !== -1; })[0];
+    var alvo = lista.filter(function (c) { return U.semAcento(c.nome).indexOf(formato === 'inter' ? 'inter' : formato === 'renner' ? 'renner' : 'pagbank') !== -1; })[0];
     return alvo ? alvo.id : (lista[0] ? lista[0].id : '');
   }
 
@@ -248,7 +248,7 @@ window.TelasImp = function (ctx) {
     var somaCompras = (compras.reduce(function (s, x) { return s + Math.round(x.it.valor * 100); }, 0) - creditos.reduce(function (s, x) { return s + Math.round(x.it.valor * 100); }, 0)) / 100;
 
     var html = cabecalho('Passo 2 de 2') + '<section class="cartao pilha">' +
-      '<div class="linha-sp"><strong>' + esc(c ? c.nome : 'Escolha o cartão') + '</strong><span class="suave pequeno">' + (r.formato === 'inter' ? 'Arquivo do Inter' : 'Fatura do PagBank') + '</span></div>' +
+      '<div class="linha-sp"><strong>' + esc(c ? c.nome : 'Escolha o cartão') + '</strong><span class="suave pequeno">' + (r.formato === 'inter' ? 'Arquivo do Inter' : r.formato === 'renner' ? 'Fatura da Renner' : 'Fatura do PagBank') + '</span></div>' +
       seletorCartao();
     if (r.totalDeclarado !== null) {
       var bate = Math.round(r.totalDeclarado * 100) === Math.round(somaCompras * 100);

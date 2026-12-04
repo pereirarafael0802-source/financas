@@ -462,12 +462,58 @@
     return { formato: 'pagbank', itens: itens, ignoradas: ignoradas, totalDeclarado: temTotal ? Math.round(total * 100) / 100 : null };
   }
 
+  // Fatura da Renner (Realize/Santander): texto copiado do PDF.
+  // "Parcela de compra lojista MasterCard - Parc.4/4  LOJA  86,12" / "Compra a Vista sem Juros MasterCard  LOJA  63,15"
+  function lerFaturaRenner(texto) {
+    var linhas = String(texto).split(/\r?\n/);
+    var temCabecalho = /Lançamentos detalhados do período/i.test(texto);
+    var dentro = !temCabecalho;   // com cabeçalho, só vale o trecho entre "Lançamentos detalhados" e "Próximas Faturas"
+    var itens = [];
+    var final = null;
+    var ignoradas = 0;
+    var declarado = /Compras\s*\/\s*D[eé]bitos\s*\(\+\)\s*R\$\s*([\d.]+,\d{2})/i.exec(texto);
+    linhas.forEach(function (bruta) {
+      var l = bruta.trim();
+      if (/Lançamentos detalhados do período/i.test(l)) { dentro = true; return; }
+      if (/Compras parceladas\s*-\s*Pr[oó]ximas Faturas/i.test(l)) { dentro = false; return; }
+      var cartao = /\d{4}\.[•*·x]{4}\.[•*·x]{4}\.(\d{4})/i.exec(l);
+      if (cartao) { final = cartao[1]; return; }
+      var m = /^(\d{2}\/\d{2}\/\d{4})\s+(.+?)\s+(-?)(?:R\$\s*)?([\d.]+,\d{2})$/.exec(l);
+      if (!m) return;
+      var conhecida = /^(Parcela de compra|Compra a Vista|Pagamento|ANUIDADE|Cr[eé]dito|Estorno)/i.test(m[2]);
+      if (!dentro || (!temCabecalho && !conhecida)) return;
+      var data = dataBR(m[1]);
+      if (!data) { ignoradas++; return; }
+      var desc = m[2];
+      var parc = null;
+      var natureza = 'compra';
+      var valor = lerValor(m[4]) * (m[3] === '-' ? -1 : 1);
+      var p = /^Parcela de compra[^-]*-\s*Parc\.\s*(\d+)\s*\/\s*(\d+)\s+(.*)$/i.exec(desc);
+      if (p) { parc = [Number(p[1]), Number(p[2])]; desc = p[3]; }
+      else if (/^Compra a Vista/i.test(desc)) desc = desc.replace(/^Compra a Vista sem Juros\s*\w*\s*/i, '');
+      else if (/^ANUIDADE/i.test(desc)) {
+        // a anuidade é lançada no dia seguinte ao fechamento; ela pertence à fatura que está sendo importada
+        var a = /Parc\.\s*(\d+)\s*\/\s*(\d+)/i.exec(desc);
+        desc = 'Anuidade' + (a ? ' (' + a[1] + '/' + a[2] + ')' : '');
+        data = somarDias(data, -1);
+      } else if (/^Pagamento/i.test(desc)) natureza = 'pagamento';
+      else if (valor < 0) natureza = 'credito';
+      itens.push(itemFatura({
+        data: data, descricao: limparDescricaoBanco(desc) || 'Compra', valor: valor,
+        parcela_numero: parc ? parc[0] : 1, parcelas_total: parc ? parc[1] : 1,
+        final: final, natureza: natureza
+      }));
+    });
+    return { formato: 'renner', itens: itens, ignoradas: ignoradas, totalDeclarado: declarado ? lerValor(declarado[1]) : null };
+  }
+
   // Descobre se o texto é um CSV do Inter ou o texto copiado de uma fatura do PagBank.
   function lerFatura(texto) {
     var t = String(texto == null ? '' : texto).replace(/^﻿/, '');
     var primeira = (t.split(/\r?\n/).filter(function (l) { return l.trim(); })[0] || '');
     var r = null;
     if (/"?Data"?\s*[,;]\s*"?Lan[cç]amento/i.test(primeira)) r = lerFaturaInter(t);
+    else if (/Lançamentos detalhados do período|Realize Sociedade|Compras parceladas\s*-\s*Pr[oó]ximas Faturas/i.test(t)) r = lerFaturaRenner(t);
     else r = lerFaturaPagBank(t);
     return r.itens.length ? r : null;
   }
@@ -714,7 +760,7 @@
     ehEstorno: ehEstorno,
     previsaoMeses: previsaoMeses, serieMensal: serieMensal,
     partirValor: partirValor,
-    valorDaFatura: valorDaFatura, limparDescricaoBanco: limparDescricaoBanco, lerFaturaInter: lerFaturaInter,
+    valorDaFatura: valorDaFatura, limparDescricaoBanco: limparDescricaoBanco, lerFaturaInter: lerFaturaInter, lerFaturaRenner: lerFaturaRenner,
     lerFaturaPagBank: lerFaturaPagBank, lerFatura: lerFatura, CATEGORIA_DO_BANCO: CATEGORIA_DO_BANCO,
     chaveCompra: chaveCompra, dataDaParcela: dataDaParcela,
     recorrentesDoMes: recorrentesDoMes, dataDaRecorrente: dataDaRecorrente,
