@@ -318,6 +318,46 @@
     return primeiroDiaDoMes(dataFatura(dataISO, cartao.dia_fechamento, cartao.dia_vencimento, !!cartao.fecha_no_dia).vence);
   }
 
+  /* ---------- extrato de conta (PagBank, "Extrato por Período") ---------- */
+  var MESES_EXT = { jan: 1, fev: 2, mar: 3, abr: 4, mai: 5, jun: 6, jul: 7, ago: 8, set: 9, out: 10, nov: 11, dez: 12 };
+  function lerExtratoPagBank(texto) {
+    var linhas = String(texto || '').replace(/\r/g, '').split('\n').map(function (l) { return l.trim(); });
+    var itens = [], dia = null, atual = null, saldoAnterior = null;
+    function fechar() {
+      if (!atual) return;
+      var partes = atual.linhas.map(function (l) { return l.replace(/\b\d{2}(JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ)\b/i, '').trim(); }).filter(Boolean);
+      var desc = (atual.titulo + ' ' + partes.join(' ')).replace(/\s+/g, ' ').trim();
+      itens.push({ data: atual.data, valor: atual.valor, tipo: atual.neg ? 'despesa' : 'receita', descricao: desc.slice(0, 80) });
+      atual = null;
+    }
+    linhas.forEach(function (l) {
+      if (!l) return;
+      var d = l.match(/^(\d{1,2}) de ([A-Za-zçÇ]+) de (\d{4})/);
+      if (d) {
+        fechar();
+        var m = MESES_EXT[semAcento(d[2]).slice(0, 3).toLowerCase()];
+        dia = m ? d[3] + '-' + ('0' + m).slice(-2) + '-' + ('0' + d[1]).slice(-2) : null;
+        return;
+      }
+      var sa = l.match(/^Saldo Anterior\s+(-?)R\$\s*([\d.]+,\d{2})/i);
+      if (sa) { fechar(); saldoAnterior = (sa[1] ? -1 : 1) * Math.round(parseFloat(sa[2].replace(/\./g, '').replace(',', '.')) * 100) / 100; return; }
+      if (/^Saldo do dia/i.test(l) || /^(Compartilhar|Voltar|Ordenar|Extrato por)/i.test(l)) { fechar(); return; }
+      var v = l.match(/^(.*?)\s*(-?)R\$\s*([\d.]+,\d{2})\s*$/);
+      if (v && dia && v[1].trim()) {
+        fechar();
+        atual = { data: dia, titulo: v[1].trim(), neg: !!v[2], valor: Math.round(parseFloat(v[3].replace(/\./g, '').replace(',', '.')) * 100) / 100, linhas: [] };
+        return;
+      }
+      if (atual) atual.linhas.push(l);
+    });
+    fechar();
+    itens.forEach(function (i) {
+      i.fatura = /realize/i.test(i.descricao) && i.tipo === 'despesa';
+      i.rendimento = /^(Credito Juros|Correcao Monetaria)/i.test(i.descricao);
+    });
+    return { itens: itens, saldoAnterior: saldoAnterior };
+  }
+
   // Faturas ainda não vencidas de um cartão seu (assume que fatura vencida já foi paga).
   function faturasDoCartao(cartao, lancs, hoje, pagos) {
     pagos = pagos || {};
@@ -760,7 +800,7 @@
     ehEstorno: ehEstorno,
     previsaoMeses: previsaoMeses, serieMensal: serieMensal,
     partirValor: partirValor,
-    valorDaFatura: valorDaFatura, limparDescricaoBanco: limparDescricaoBanco, lerFaturaInter: lerFaturaInter, lerFaturaRenner: lerFaturaRenner,
+    valorDaFatura: valorDaFatura, limparDescricaoBanco: limparDescricaoBanco, lerFaturaInter: lerFaturaInter, lerFaturaRenner: lerFaturaRenner, lerExtratoPagBank: lerExtratoPagBank,
     lerFaturaPagBank: lerFaturaPagBank, lerFatura: lerFatura, CATEGORIA_DO_BANCO: CATEGORIA_DO_BANCO,
     chaveCompra: chaveCompra, dataDaParcela: dataDaParcela,
     recorrentesDoMes: recorrentesDoMes, dataDaRecorrente: dataDaRecorrente,

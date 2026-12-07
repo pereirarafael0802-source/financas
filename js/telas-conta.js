@@ -60,7 +60,8 @@ window.TelasConta = function (ctx) {
         (c.padrao ? ' <span class="badge">padrão</span>' : '') + (c.ativo === false ? ' <span class="badge">desativada</span>' : '') + '</h2>' +
         '<button type="button" class="link" data-acao="conta-editar" data-id="' + esc(c.id) + '">Editar</button></div>' +
         '<div class="valor-medio">' + brl(saldoDe(c)) + '</div>' +
-        '<button type="button" class="botao secundario pequeno" data-acao="conta-ajustar" data-id="' + esc(c.id) + '">Ajustar saldo</button></section>';
+        '<div class="linha-sp"><button type="button" class="botao secundario pequeno" data-acao="conta-ajustar" data-id="' + esc(c.id) + '">Ajustar saldo</button>' +
+        '<button type="button" class="botao secundario pequeno" data-acao="ext-abrir" data-id="' + esc(c.id) + '">Importar extrato</button></div></section>';
     }).join('');
     if (estado.movsOk) {
       html += '<button type="button" class="botao" data-acao="transferir">Transferir entre contas</button>';
@@ -234,7 +235,85 @@ window.TelasConta = function (ctx) {
     catch (e) { ctx.aviso(ctx.mensagemErro(e)); }
   }
 
+  /* ---------- importar extrato da conta ---------- */
+  function formExtrato(c) {
+    folha('Importar extrato: ' + c.nome,
+      '<section class="cartao form-campos"><p class="suave">No app do PagBank abra o extrato, copie o texto (ou do PDF) e cole aqui. Compras do cartão de crédito não entram aqui: elas vêm pela fatura.</p>' +
+      '<div><label for="ex-texto">Texto do extrato</label><textarea id="ex-texto" rows="6"></textarea></div>' +
+      '<div id="ex-previa"></div></section>',
+      '<button type="button" class="botao" id="ct-salvar">Ler extrato</button>');
+    var lido = null;
+    var botao = $('#ct-salvar');
+    function cartaoFatura() {
+      var l = estado.cartoes.filter(function (x) { return x.ativo !== false && !x.dono_id && x.dia_vencimento; });
+      var r = l.filter(function (x) { return U.semAcento(x.nome).indexOf('renner') !== -1; })[0];
+      return r || (l.length === 1 ? l[0] : null);
+    }
+    function venceDe(cartao, data) {
+      var p = data.split('-'), a = Number(p[0]), m = Number(p[1]), d = Number(cartao.dia_vencimento);
+      if (Number(p[2]) > d) { m++; if (m > 12) { m = 1; a++; } }
+      return a + '-' + ('0' + m).slice(-2) + '-' + ('0' + d).slice(-2);
+    }
+    function marcarRepetidos(itens) {
+      var usados = {};
+      itens.forEach(function (i) {
+        if (i.fatura) { i.dup = estado.movs.some(function (m) { return m.tipo === 'fatura' && m.conta_id === c.id && m.data === i.data && Math.round(Number(m.valor) * 100) === Math.round(i.valor * 100); }); return; }
+        var chave = i.tipo + '|' + i.data + '|' + Math.round(i.valor * 100);
+        var ja = estado.lancsConta.filter(function (l) { return l.conta_id === c.id && !l.cartao_id && l.tipo + '|' + l.data + '|' + Math.round(Number(l.valor) * 100) === chave; }).length;
+        usados[chave] = (usados[chave] || 0) + 1;
+        i.dup = usados[chave] <= ja;
+      });
+    }
+    function previa() {
+      var novos = lido.itens.filter(function (i) { return !i.dup; });
+      var fat = cartaoFatura();
+      var html = '<p><strong>' + novos.length + ' novos</strong>' + (lido.itens.length - novos.length ? ' · ' + (lido.itens.length - novos.length) + ' já lançados (serão ignorados)' : '') + '</p><div class="lista">' +
+        lido.itens.map(function (i) {
+          var rot = i.fatura ? (fat ? 'Pagamento da fatura ' + fat.nome : 'Pagamento de fatura') : i.descricao;
+          return '<div class="item' + (i.dup ? ' apagado' : '') + '"><span class="item-esq"><span class="item-desc">' + esc(rot) + '</span><span class="item-sub">' +
+            esc(U.dataCurta(i.data)) + (i.dup ? ' · já lançado' : '') + '</span></span><span class="item-valor">' + (i.tipo === 'despesa' ? '−' : '+') + brl(Math.round(i.valor * 100)) + '</span></div>';
+        }).join('') + '</div>';
+      if (lido.itens.some(function (i) { return i.fatura && !i.dup; }) && !fat) html += '<p class="erro">Não achei o cartão de crédito para a fatura; ela será lançada como despesa comum.</p>';
+      html += '<p class="suave mini">Depois de importar, toque em <strong>Ajustar saldo</strong> e digite o saldo atual da conta para bater certinho.</p>';
+      $('#ex-previa').innerHTML = html;
+      botao.textContent = novos.length ? 'Importar ' + novos.length : 'Nada novo para importar';
+      botao.disabled = !novos.length;
+    }
+    botao.addEventListener('click', async function () {
+      var erro = $('#ct-erro'); erro.textContent = '';
+      if (!lido) {
+        lido = U.lerExtratoPagBank($('#ex-texto').value);
+        if (!lido.itens.length) { lido = null; erro.textContent = 'Não consegui ler lançamentos nesse texto. Copie o extrato inteiro, com as datas.'; return; }
+        marcarRepetidos(lido.itens);
+        previa();
+        return;
+      }
+      botao.disabled = true; botao.textContent = 'Importando…';
+      try {
+        var fat = cartaoFatura();
+        var linhas = [], movs = [];
+        lido.itens.forEach(function (i) {
+          if (i.dup) return;
+          if (i.fatura && fat) { movs.push({ tipo: 'fatura', data: i.data, valor: i.valor, conta_id: c.id, cartao_id: fat.id, vence: venceDe(fat, i.data), descricao: 'Fatura ' + fat.nome }); return; }
+          var cat = null;
+          if (i.tipo === 'despesa') cat = U.sugerirCategoria(i.descricao, 'despesa', estado.cats, estado.regras) || U.categoriaPadrao('despesa', estado.cats);
+          else {
+            var rend = i.rendimento ? estado.cats.filter(function (k) { return k.tipo === 'receita' && /rendimento/i.test(k.nome); })[0] : null;
+            cat = rend ? rend.id : U.categoriaPadrao('receita', estado.cats);
+          }
+          linhas.push({ tipo: i.tipo, descricao: i.descricao, valor: i.valor, data: i.data, mes_competencia: i.data.slice(0, 7) + '-01',
+            categoria_id: cat || null, conta_id: c.id, parcela_numero: 1, parcelas_total: 1 });
+        });
+        if (linhas.length) await B.inserir(linhas);
+        for (var k = 0; k < movs.length; k++) await B.inserirMovimento(movs[k]);
+        await atualizarTudo((linhas.length + movs.length) + ' lançamentos importados');
+      } catch (e) { erro.textContent = ctx.mensagemErro(e); botao.disabled = false; botao.textContent = 'Tentar de novo'; }
+    });
+    $('#ex-texto').focus();
+  }
+
   function acao(nome, alvo) {
+    if (nome === 'ext-abrir') { var e = achar(alvo.getAttribute('data-id')); if (e) formExtrato(e); return true; }
     if (nome === 'transferir') { formTransferir(); return true; }
     if (nome === 'pagar-fatura') { formFatura(alvo.getAttribute('data-cartao'), alvo.getAttribute('data-vence'), Number(alvo.getAttribute('data-valor'))); return true; }
     if (nome === 'mov-excluir') { excluirMov(alvo.getAttribute('data-id')); return true; }
