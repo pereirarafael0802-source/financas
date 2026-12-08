@@ -320,7 +320,7 @@
 
   /* ---------- extrato de conta (PagBank, "Extrato por Período") ---------- */
   var MESES_EXT = { jan: 1, fev: 2, mar: 3, abr: 4, mai: 5, jun: 6, jul: 7, ago: 8, set: 9, out: 10, nov: 11, dez: 12 };
-  function lerExtratoPagBank(texto) {
+  function lerExtratoLinhas(texto) {
     var linhas = String(texto || '').replace(/\r/g, '').split('\n').map(function (l) { return l.trim(); });
     // Texto copiado do PDF costuma trazer o valor sozinho na linha: junta com o título que veio antes.
     var juntas = [];
@@ -368,11 +368,45 @@
       if (atual) atual.linhas.push(l);
     });
     fechar();
-    itens.forEach(function (i) {
+    return { itens: itens, saldoAnterior: saldoAnterior };
+  }
+
+  // Texto colado numa linha só (o app junta tudo): os títulos e os valores continuam na mesma ordem dentro de cada dia.
+  var TITULOS_EXT = /(Pagamento Seg Desemprego|Pagamento Pix|Pix Enviado|Pix Recebido|Cred Pix(?: Chave| Qr Cod)?|Deb Pix(?: Chave| Qr Cod)?|Compra Cartao(?: Debito)?|Credito Juros|Correcao Monetaria|Cred Ted|Deb Ted|Cred Doc|Deb Doc|Transferencia|Saque|Tarifa)/gi;
+  function lerExtratoCorrido(texto) {
+    var t = String(texto || '').replace(/\s+/g, ' ');
+    var saldoAnterior = null;
+    var sa = t.match(/Saldo Anterior\s*(-?)R\$\s*([\d.]+,\d{2})/i);
+    if (sa) saldoAnterior = (sa[1] ? -1 : 1) * Math.round(parseFloat(sa[2].replace(/\./g, '').replace(',', '.')) * 100) / 100;
+    var cab = /(\d{1,2}) de ([A-Za-zçÇ]+) de (\d{4}),\s*[A-Za-zçÇ-]+/g, marcas = [], m;
+    while ((m = cab.exec(t))) {
+      var mes = MESES_EXT[semAcento(m[2]).slice(0, 3).toLowerCase()];
+      if (mes) marcas.push({ ini: m.index, fim: m.index + m[0].length, data: m[3] + '-' + ('0' + mes).slice(-2) + '-' + ('0' + m[1]).slice(-2) });
+    }
+    var itens = [];
+    marcas.forEach(function (d, k) {
+      var bloco = t.slice(d.fim, k + 1 < marcas.length ? marcas[k + 1].ini : t.length);
+      bloco = bloco.replace(/Saldo do dia\s*-?R\$\s*[\d.]+,\d{2}/gi, ' ').replace(/Saldo Anterior.*$/i, ' ').replace(/\b(Compartilhar|Voltar)\b/g, ' ');
+      var valores = [], v, rv = /(-?)R\$\s*([\d.]+,\d{2})/g;
+      while ((v = rv.exec(bloco))) valores.push({ neg: !!v[1], valor: Math.round(parseFloat(v[2].replace(/\./g, '').replace(',', '.')) * 100) / 100 });
+      var limpo = bloco.replace(rv, ' ').replace(/\b\d{2}(JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ)\b/gi, ' ').replace(/\s+/g, ' ');
+      var pos = [], tt; TITULOS_EXT.lastIndex = 0;
+      while ((tt = TITULOS_EXT.exec(limpo))) pos.push(tt.index);
+      valores.forEach(function (x, i) {
+        var desc = pos.length === valores.length ? limpo.slice(pos[i], i + 1 < pos.length ? pos[i + 1] : limpo.length) : 'Lançamento do extrato';
+        itens.push({ data: d.data, valor: x.valor, tipo: x.neg ? 'despesa' : 'receita', descricao: desc.replace(/\s+/g, ' ').trim().slice(0, 80) });
+      });
+    });
+    return { itens: itens, saldoAnterior: saldoAnterior };
+  }
+  function lerExtratoPagBank(texto) {
+    var r = lerExtratoLinhas(texto);
+    if (!r.itens.length) r = lerExtratoCorrido(texto);
+    r.itens.forEach(function (i) {
       i.fatura = /realize/i.test(i.descricao) && i.tipo === 'despesa';
       i.rendimento = /^(Credito Juros|Correcao Monetaria)/i.test(i.descricao);
     });
-    return { itens: itens, saldoAnterior: saldoAnterior };
+    return r;
   }
 
   // Faturas ainda não vencidas de um cartão seu (assume que fatura vencida já foi paga).
