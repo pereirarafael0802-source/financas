@@ -322,11 +322,28 @@
   var MESES_EXT = { jan: 1, fev: 2, mar: 3, abr: 4, mai: 5, jun: 6, jul: 7, ago: 8, set: 9, out: 10, nov: 11, dez: 12 };
   function lerExtratoPagBank(texto) {
     var linhas = String(texto || '').replace(/\r/g, '').split('\n').map(function (l) { return l.trim(); });
+    // Texto copiado do PDF costuma trazer o valor sozinho na linha: junta com o título que veio antes.
+    var juntas = [];
+    linhas.forEach(function (l) {
+      if (/^-?R\$\s*[\d.]+,\d{2}$/.test(l)) {
+        var k = juntas.length - 1, vistas = 0, q;
+        for (q = k; q >= 0 && vistas < 3; q--) {
+          if (!juntas[q]) continue;
+          vistas++;
+          if (/^Saldo/i.test(juntas[q]) && !/R\$/.test(juntas[q])) { juntas[q] = juntas[q] + ' ' + l; juntas.length = q + 1; return; }
+        }
+        while (k >= 0 && !juntas[k]) k--;
+        if (k >= 0 && !/R\$\s*[\d.]+,\d{2}$/.test(juntas[k]) && !/^(\d{1,2} de |Saldo)/i.test(juntas[k])) { juntas[k] = juntas[k] + ' ' + l; juntas.length = k + 1; return; }
+        if (k >= 0 && /^Saldo/i.test(juntas[k])) { juntas[k] = juntas[k] + ' ' + l; juntas.length = k + 1; return; }
+      }
+      juntas.push(l);
+    });
+    linhas = juntas;
     var itens = [], dia = null, atual = null, saldoAnterior = null;
     function fechar() {
       if (!atual) return;
       var partes = atual.linhas.map(function (l) { return l.replace(/\b\d{2}(JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ)\b/i, '').trim(); }).filter(Boolean);
-      var desc = (atual.titulo + ' ' + partes.join(' ')).replace(/\s+/g, ' ').trim();
+      var desc = (atual.titulo + ' ' + partes.join(' ')).replace(/\b\d{2}(JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ)\b/gi, '').replace(/\s+/g, ' ').trim();
       itens.push({ data: atual.data, valor: atual.valor, tipo: atual.neg ? 'despesa' : 'receita', descricao: desc.slice(0, 80) });
       atual = null;
     }
