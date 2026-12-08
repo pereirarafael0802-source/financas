@@ -58,7 +58,7 @@ window.TelasRec = function (ctx) {
 
   function faixaReceber() {
     if (estado.mes !== mesReal()) return '';
-    var lista = U.recorrentesDoMes(estado.recs, estado.lancsRec, estado.mes).receber;
+    var lista = U.recorrentesDoMes(estado.recs, estado.lancsRec, estado.mes, estado.lancs).receber;
     if (!lista.length) return '';
     return '<section class="cartao"><h2 class="sub">A receber este mês</h2>' +
       lista.map(function (r) {

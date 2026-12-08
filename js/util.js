@@ -745,13 +745,19 @@
 
 
   // Contas fixas: o que ainda falta lançar no mês (despesas) ou receber (receitas).
-  function recorrentesDoMes(recs, lancsRec, mes) {
+  function recorrentesDoMes(recs, lancsRec, mes, lancsMes) {
     var feitos = {};
+    // Receita que já entrou pelo extrato (mesmo valor, no mês) conta como recebida.
+    var entrou = {};
+    (lancsMes || []).forEach(function (l) {
+      if (l.tipo === 'receita' && !l.cartao_id && l.mes_competencia === mes) entrou[Math.round(Number(l.valor) * 100)] = true;
+    });
     (lancsRec || []).forEach(function (l) { if (l.recorrente_id && l.mes_competencia === mes) feitos[l.recorrente_id] = true; });
     var gerar = [];
     var receber = [];
     (recs || []).forEach(function (r) {
       if (r.ativo === false || feitos[r.id]) return;
+      if (r.tipo === 'receita' && entrou[Math.round(Number(r.valor) * 100)]) return;
       if (primeiroDiaDoMes(r.inicio) > mes) return;
       if (r.fim && mes > r.fim) return;
       (r.tipo === 'receita' ? receber : gerar).push(r);
