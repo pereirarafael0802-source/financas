@@ -238,7 +238,7 @@ window.TelasConta = function (ctx) {
   /* ---------- importar extrato da conta ---------- */
   function formExtrato(c) {
     folha('Importar extrato: ' + c.nome,
-      '<section class="cartao form-campos"><p class="suave">No app do PagBank abra o extrato, copie o texto (ou do PDF) e cole aqui. Compras do cartão de crédito não entram aqui: elas vêm pela fatura.</p>' +
+      '<section class="cartao form-campos"><p class="suave">No app do banco (Caixa Tem, por exemplo) abra o extrato, copie o texto (ou do PDF) e cole aqui. Compras do cartão de crédito não entram aqui: elas vêm pela fatura.</p>' +
       '<div><label for="ex-texto">Texto do extrato</label><textarea id="ex-texto" rows="6"></textarea></div>' +
       '<div id="ex-previa"></div></section>',
       '<button type="button" class="botao" id="ct-salvar">Ler extrato</button>');
