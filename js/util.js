@@ -598,12 +598,66 @@
     return { formato: 'renner', itens: itens, ignoradas: ignoradas, totalDeclarado: declarado ? lerValor(declarado[1]) : null };
   }
 
+  // Fatura da Renner copiada do site (fatura aberta): cada lançamento vem em blocos de linhas (data, tipo, descrição, valor).
+  function lerFaturaRennerSite(texto, hoje) {
+    hoje = hoje || hojeISO();
+    var linhas = String(texto).replace(/\r/g, '').split('\n').map(function (l) { return l.trim(); });
+    var ini = -1;
+    linhas.forEach(function (l, i) { if (ini < 0 && /^transa[cç][oõ]es de/i.test(l)) ini = i; });
+    var decl = /total parcial da fatura\s*R\$\s*([\d.]+,\d{2})/i.exec(String(texto).replace(/\s+/g, ' '));
+    var blocos = [], atual = null;
+    for (var i = Math.max(ini, 0); i < linhas.length; i++) {
+      var l = linhas[i];
+      if (/^(Home|Cartão Renner|Telefones úteis)$/i.test(l)) break;
+      if (/^\d{2}\/\d{2}$/.test(l)) { atual = { data: l, resto: [] }; blocos.push(atual); continue; }
+      if (atual && l) atual.resto.push(l);
+    }
+    var TIPO = /^(Compra a Vista|A vista sem juros|Parcela de compra|Parcelado lojista|Pagamento|ANUIDADE|Cr[eé]dito|Estorno)/i;
+    var cand = [];
+    blocos.forEach(function (b) {
+      var tipo = null, desc = [], valor = null;
+      b.resto.forEach(function (l) {
+        var v = /^(-?)R\$\s*(-?)([\d.]+,\d{2})$/.exec(l);
+        if (v) { valor = lerValor(v[3]) * ((v[1] || v[2]) ? -1 : 1); return; }
+        if (!tipo && TIPO.test(l)) { tipo = l; return; }
+        desc.push(l);
+      });
+      if (valor === null) return;
+      cand.push({ data: b.data, tipo: tipo, desc: desc.join(' '), valor: valor });
+    });
+    var iso = function (dm) {
+      var p = dm.split('/'), a = Number(hoje.slice(0, 4)), x = a + '-' + p[1] + '-' + p[0];
+      return x > hoje ? (a - 1) + '-' + p[1] + '-' + p[0] : x;
+    };
+    var itens = [], vistos = {}, ignoradas = 0;
+    cand.forEach(function (c) {
+      if (!c.desc && !/^Pagamento/i.test(c.tipo || '')) return;                // linha solta, repetida de outra
+      if (!c.tipo) { ignoradas++; return; }                                      // compra aprovada, ainda fora da fatura: entra quando virar lançamento
+      var chave = c.data + '|' + c.valor + '|' + semAcento(c.desc).slice(0, 12) + '|' + (c.tipo || '');
+      if (vistos[chave]) return;
+      vistos[chave] = true;
+      var natureza = 'compra', parc = null, desc = c.desc;
+      var pm = /Parc\.?\s*(\d+)\s*\/\s*(\d+)/i.exec(c.tipo || '');
+      if (pm) parc = [Number(pm[1]), Number(pm[2])];
+      // parcela que só cairia em fatura futura: é o resumo do parcelamento, não um lançamento desta fatura
+      if (parc && parc[0] > 1 && somarMeses(iso(c.data), parc[0] - 1) > somarDias(hoje, 31)) { ignoradas++; return; }
+      if (/^Pagamento/i.test(c.tipo || '')) { natureza = 'pagamento'; desc = c.tipo; }
+      else if (c.valor < 0) natureza = 'credito';
+      itens.push(itemFatura({
+        data: iso(c.data), descricao: limparDescricaoBanco(desc) || 'Compra', valor: c.valor,
+        parcela_numero: parc ? parc[0] : 1, parcelas_total: parc ? parc[1] : 1, final: null, natureza: natureza
+      }));
+    });
+    return { formato: 'renner', itens: itens, ignoradas: ignoradas, totalDeclarado: decl ? lerValor(decl[1]) : null };
+  }
+
   // Descobre se o texto é um CSV do Inter ou o texto copiado de uma fatura do PagBank.
   function lerFatura(texto) {
     var t = String(texto == null ? '' : texto).replace(/^﻿/, '');
     var primeira = (t.split(/\r?\n/).filter(function (l) { return l.trim(); })[0] || '');
     var r = null;
     if (/"?Data"?\s*[,;]\s*"?Lan[cç]amento/i.test(primeira)) r = lerFaturaInter(t);
+    else if (/total parcial da fatura|fatura aberta/i.test(t) && /^\d{2}\/\d{2}$/m.test(t)) r = lerFaturaRennerSite(t);
     else if (/Lançamentos detalhados do período|Realize Sociedade|Compras parceladas\s*-\s*Pr[oó]ximas Faturas/i.test(t)) r = lerFaturaRenner(t);
     else r = lerFaturaPagBank(t);
     return r.itens.length ? r : null;
@@ -857,7 +911,7 @@
     ehEstorno: ehEstorno,
     previsaoMeses: previsaoMeses, serieMensal: serieMensal,
     partirValor: partirValor,
-    valorDaFatura: valorDaFatura, limparDescricaoBanco: limparDescricaoBanco, lerFaturaInter: lerFaturaInter, lerFaturaRenner: lerFaturaRenner, lerExtratoPagBank: lerExtratoPagBank,
+    valorDaFatura: valorDaFatura, limparDescricaoBanco: limparDescricaoBanco, lerFaturaInter: lerFaturaInter, lerFaturaRenner: lerFaturaRenner, lerFaturaRennerSite: lerFaturaRennerSite, lerExtratoPagBank: lerExtratoPagBank,
     lerFaturaPagBank: lerFaturaPagBank, lerFatura: lerFatura, CATEGORIA_DO_BANCO: CATEGORIA_DO_BANCO,
     chaveCompra: chaveCompra, dataDaParcela: dataDaParcela,
     recorrentesDoMes: recorrentesDoMes, dataDaRecorrente: dataDaRecorrente,
