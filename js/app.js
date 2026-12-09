@@ -78,6 +78,7 @@
     if (/signups? (not allowed|disabled)|signup is disabled/i.test(m)) return 'O cadastro está desativado no momento. Peça ao Rafael para criar sua conta.';
     if (/rate limit|too many requests|over_email_send_rate_limit/i.test(m)) return 'Muitas tentativas seguidas. Espere alguns minutos e tente de novo.';
     if (/invalid.*email|unable to validate email/i.test(m)) return 'Esse e-mail não parece válido. Confira e tente de novo.';
+    if (/same password|different from the old/i.test(m)) return 'Escolha uma senha diferente da anterior.';
     if (/email not confirmed/i.test(m)) return 'Falta confirmar seu e-mail. Abra o e-mail que enviamos e toque no link de confirmação.';
     if (/duplicate key/i.test(m)) return 'Já existe uma pessoa com esse nome.';
     if (/supabase-indisponivel/.test(m)) return 'Não consegui carregar o serviço de dados. Verifique a internet e recarregue a página.';
@@ -124,6 +125,60 @@
 
   /* ---------- login ---------- */
 
+  function telaEsqueci() {
+    raiz.innerHTML =
+      '<main class="login"><div class="login-caixa">' +
+      '<h1>Finanças</h1><p class="suave">Digite o e-mail da sua conta. Vamos enviar um link para você criar uma senha nova.</p>' +
+      '<form id="form-esqueci" novalidate>' +
+      '<label for="login-email">E-mail</label>' +
+      '<input id="login-email" type="email" autocomplete="username" inputmode="email" required>' +
+      '<p id="login-erro" class="erro" role="alert"></p><p id="login-ok" class="suave" role="status"></p>' +
+      '<button type="submit" class="botao">Enviar link</button></form>' +
+      '<p class="centro margem-sup"><button type="button" class="link" id="login-voltar">Voltar para entrar</button></p>' +
+      '</div></main><div id="aviso" class="aviso" role="status" aria-live="polite"></div>';
+    $('#login-voltar').addEventListener('click', function () { telaLogin(false); });
+    $('#form-esqueci').addEventListener('submit', async function (ev) {
+      ev.preventDefault();
+      var email = $('#login-email').value.trim(), erro = $('#login-erro'), botao = $('#form-esqueci button');
+      erro.textContent = '';
+      if (!email) { erro.textContent = 'Digite o seu e-mail.'; return; }
+      botao.disabled = true; botao.textContent = 'Enviando…';
+      try {
+        await B.esqueciSenha(email);
+        $('#login-ok').textContent = 'Pronto! Se esse e-mail tiver conta, o link chegou na caixa de entrada (olhe também o spam). Ele vale por 1 hora.';
+        botao.textContent = 'Enviar de novo'; botao.disabled = false;
+      } catch (e) {
+        erro.textContent = mensagemErro(e); botao.disabled = false; botao.textContent = 'Enviar link';
+      }
+    });
+  }
+
+  function telaNovaSenha() {
+    raiz.innerHTML =
+      '<main class="login"><div class="login-caixa">' +
+      '<h1>Finanças</h1><p class="suave">Crie a sua senha nova (mínimo 6 caracteres).</p>' +
+      '<form id="form-nova" novalidate>' +
+      '<label for="nova-senha">Senha nova</label><input id="nova-senha" type="password" autocomplete="new-password" required>' +
+      '<label for="nova-senha2">Repita a senha</label><input id="nova-senha2" type="password" autocomplete="new-password" required>' +
+      '<p id="login-erro" class="erro" role="alert"></p>' +
+      '<button type="submit" class="botao">Salvar senha</button></form></div></main><div id="aviso" class="aviso" role="status" aria-live="polite"></div>';
+    $('#form-nova').addEventListener('submit', async function (ev) {
+      ev.preventDefault();
+      var a = $('#nova-senha').value, b = $('#nova-senha2').value, erro = $('#login-erro'), botao = $('#form-nova button');
+      erro.textContent = '';
+      if (a.length < 6) { erro.textContent = 'A senha precisa ter pelo menos 6 caracteres.'; return; }
+      if (a !== b) { erro.textContent = 'As duas senhas não são iguais.'; return; }
+      botao.disabled = true; botao.textContent = 'Salvando…';
+      try {
+        await B.novaSenha(a);
+        try { history.replaceState(null, '', location.pathname); } catch (e2) { /* sem problema */ }
+        if (await S.bloquear()) await abrirApp();
+      } catch (e) {
+        erro.textContent = mensagemErro(e); botao.disabled = false; botao.textContent = 'Salvar senha';
+      }
+    });
+  }
+
   function telaLogin(criar, aviso0) {
     raiz.innerHTML =
       '<main class="login"><div class="login-caixa">' +
@@ -138,10 +193,12 @@
       '<p id="login-erro" class="erro" role="alert"></p>' +
       '<button type="submit" class="botao">' + (criar ? 'Criar conta' : 'Entrar') + '</button>' +
       '</form>' +
+      (criar ? '' : '<p class="centro"><button type="button" class="link" id="login-esqueci">Esqueci minha senha</button></p>') +
       '<p class="centro margem-sup"><button type="button" class="link" id="login-trocar">' + (criar ? 'Já tenho conta · Entrar' : 'Não tenho conta · Criar conta') + '</button></p>' +
       '</div></main><div id="aviso" class="aviso" role="status" aria-live="polite"></div>';
 
     $('#login-trocar').addEventListener('click', function () { telaLogin(!criar); });
+    if ($('#login-esqueci')) $('#login-esqueci').addEventListener('click', function () { telaEsqueci(); });
     $('#form-login').addEventListener('submit', async function (ev) {
       ev.preventDefault();
       var email = $('#login-email').value.trim();
@@ -1187,7 +1244,9 @@
       var falhaRede = navigator.onLine === false;
       try { s = await B.sessao(); } catch (e) { s = null; if (semInternet(e)) falhaRede = true; }
       if (!s && falhaRede && lerCopia()) s = { user: lerCopia().usuario };
-      if (s && s.user) { estado.usuario = s.user; if (await S.bloquear()) await abrirApp(); }
+      if (B.recuperando() && s && s.user) { estado.usuario = s.user; telaNovaSenha(); }
+      else if (s && s.user) { estado.usuario = s.user; if (await S.bloquear()) await abrirApp(); }
+      else if (B.linkExpirado()) telaLogin(false, 'Esse link de senha expirou ou já foi usado. Toque em "Esqueci minha senha" para receber outro.');
       else telaLogin();
     } catch (e) {
       telaLogin();

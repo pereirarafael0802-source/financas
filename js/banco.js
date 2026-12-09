@@ -7,6 +7,10 @@
 
   var TABELAS = ['pessoas', 'categorias', 'cartoes', 'recorrentes', 'lancamentos', 'acertos', 'regras_categoria'];
   var sb = null;
+  // O link de "esqueci a senha" volta para o app com isto no endereço; guardamos antes que o Supabase limpe.
+  var HASH_INICIAL = (typeof location !== 'undefined' && location.hash) || '';
+  var RECUPERANDO = /type=recovery/.test(HASH_INICIAL);
+  var LINK_EXPIRADO = /error_code=otp_expired|error=access_denied/.test(HASH_INICIAL);
   var CATEGORIAS_PADRAO = [['Moradia', 'despesa'], ['Alimentação', 'despesa'], ['Transporte', 'despesa'], ['Saúde', 'despesa'], ['Educação', 'despesa'],
     ['Lazer', 'despesa'], ['Assinaturas', 'despesa'], ['Compras', 'despesa'], ['Contas fixas', 'despesa'], ['Outros', 'despesa'],
     ['Salário', 'receita'], ['Renda extra', 'receita'], ['Freelances', 'receita'], ['Investimentos', 'receita'], ['Outros recebimentos', 'receita']];
@@ -44,6 +48,16 @@
     if (r.error) throw new Error(r.error.message);
     if (r.data && r.data.user && r.data.user.identities && r.data.user.identities.length === 0) throw new Error('User already registered');
     return r.data.session || null;
+  }
+
+  async function esqueciSenha(email) {
+    var r = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+    if (r.error) throw new Error(r.error.message);
+  }
+
+  async function novaSenha(senha) {
+    var r = await sb.auth.updateUser({ password: senha });
+    if (r.error) throw new Error(r.error.message);
   }
 
   async function sair() {
@@ -255,7 +269,8 @@
   }
 
   raiz.Banco = {
-    iniciar: iniciar, sessao: sessao, entrar: entrar, criarConta: criarConta, sair: sair,
+    iniciar: iniciar, sessao: sessao, entrar: entrar, criarConta: criarConta, esqueciSenha: esqueciSenha, novaSenha: novaSenha,
+    recuperando: function () { return RECUPERANDO; }, linkExpirado: function () { return LINK_EXPIRADO; }, sair: sair,
     categorias: categorias, regras: regras, salvarRegra: salvarRegra,
     lancamentos: lancamentos, inserir: inserir, atualizar: atualizar, excluir: excluir,
     lancamentosRelacionados: lancamentosRelacionados,
