@@ -43,7 +43,7 @@ window.TelasImp = function (ctx) {
 
   function escolherCartaoPadrao(formato) {
     var lista = meusCartoes().filter(function (c) { return !c.dono_id; });
-    var alvo = lista.filter(function (c) { return U.semAcento(c.nome).indexOf(formato === 'inter' ? 'inter' : formato === 'renner' ? 'renner' : 'pagbank') !== -1; })[0];
+    var alvo = lista.filter(function (c) { return U.semAcento(c.nome).indexOf(({ inter: 'inter', renner: 'renner', itau: 'itau', nubank: 'nu' }[formato] || 'pagbank')) !== -1; })[0];
     return alvo ? alvo.id : (lista[0] ? lista[0].id : '');
   }
 
@@ -51,7 +51,7 @@ window.TelasImp = function (ctx) {
     var i = imp();
     var r = U.lerFatura(i.texto);
     if (!r) {
-      i.erro = 'Não consegui reconhecer a fatura. Use o arquivo CSV do Inter ou o texto copiado do PDF do PagBank (Ctrl + A, Ctrl + C, e cole aqui).';
+      i.erro = 'Não consegui reconhecer a fatura. Use o PDF da fatura, o CSV do Inter, ou cole o texto copiado do PDF (Ctrl + A, Ctrl + C).';
       return false;
     }
     i.erro = '';
@@ -170,10 +170,10 @@ window.TelasImp = function (ctx) {
     var i = imp();
     return cabecalho('Passo 1 de 2') +
       '<section class="cartao pilha">' +
-      '<div><div class="suave pequeno rotulo">Inter: escolha o arquivo CSV da fatura</div>' +
+      '<div><div class="suave pequeno rotulo">Escolha o PDF da fatura (Itaú, Nubank, Renner, PagBank) ou o CSV do Inter</div>' +
       '<label class="botao secundario" for="imp-arquivo">Escolher arquivo</label>' +
-      '<input id="imp-arquivo" class="so-leitor" type="file" accept=".csv,.txt,text/csv,text/plain"></div>' +
-      '<div><label for="imp-texto">PagBank: cole aqui o texto copiado do PDF</label>' +
+      '<input id="imp-arquivo" class="so-leitor" type="file" accept=".pdf,.csv,.txt,application/pdf,text/csv,text/plain"></div>' +
+      '<div><label for="imp-texto">Ou cole aqui o texto copiado da fatura</label>' +
       '<textarea id="imp-texto" rows="7" placeholder="Abra o PDF, aperte Ctrl + A e Ctrl + C, e cole aqui (Ctrl + V)">' + esc(i.texto) + '</textarea></div>' +
       seletorCartao() +
       '<p id="imp-erro" class="erro" role="alert">' + esc(i.erro) + '</p>' +
@@ -248,7 +248,7 @@ window.TelasImp = function (ctx) {
     var somaCompras = (compras.reduce(function (s, x) { return s + Math.round(x.it.valor * 100); }, 0) - creditos.reduce(function (s, x) { return s + Math.round(x.it.valor * 100); }, 0)) / 100;
 
     var html = cabecalho('Passo 2 de 2') + '<section class="cartao pilha">' +
-      '<div class="linha-sp"><strong>' + esc(c ? c.nome : 'Escolha o cartão') + '</strong><span class="suave pequeno">' + (r.formato === 'inter' ? 'Arquivo do Inter' : r.formato === 'renner' ? 'Fatura da Renner' : 'Fatura do PagBank') + '</span></div>' +
+      '<div class="linha-sp"><strong>' + esc(c ? c.nome : 'Escolha o cartão') + '</strong><span class="suave pequeno">' + ({ inter: 'Arquivo do Inter', renner: 'Fatura da Renner', itau: 'Fatura do Itaú', nubank: 'Fatura do Nubank' }[r.formato] || 'Fatura do PagBank') + '</span></div>' +
       seletorCartao();
     if (r.totalDeclarado !== null) {
       var bate = Math.round(r.totalDeclarado * 100) === Math.round(somaCompras * 100);
@@ -374,6 +374,17 @@ window.TelasImp = function (ctx) {
 
   async function lerArquivo(arq) {
     var buf = await arq.arrayBuffer();
+    if (/\.pdf$/i.test(arq.name) || arq.type === 'application/pdf') {
+      try {
+        var i0 = imp(); i0.erro = 'Lendo o PDF…'; ctx.desenharTela();
+        ler(await window.PdfTexto.lerPDF(buf));
+      } catch (e) {
+        imp().erro = e && e.message === 'sem-internet' ? 'Para ler PDF o app precisa de internet. Conecte e tente de novo, ou cole o texto copiado do PDF.' : 'Não consegui ler esse PDF. Abra o PDF, aperte Ctrl + A e Ctrl + C, e cole o texto aqui.';
+        ctx.desenharTela(); return;
+      }
+      if (!analisar()) { ctx.desenharTela(); return; }
+      ctx.desenharTela(); return;
+    }
     var txt = new TextDecoder('utf-8').decode(buf);
     if (txt.indexOf('�') !== -1) txt = new TextDecoder('windows-1252').decode(buf);
     ler(txt);

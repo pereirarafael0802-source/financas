@@ -651,12 +651,76 @@
     return { formato: 'renner', itens: itens, ignoradas: ignoradas, totalDeclarado: decl ? lerValor(decl[1]) : null };
   }
 
+  /* ---------- faturas do Itaú e do Nubank (texto do PDF) ---------- */
+  var MESES_NU = { JAN: 1, FEV: 2, MAR: 3, ABR: 4, MAI: 5, JUN: 6, JUL: 7, AGO: 8, SET: 9, OUT: 10, NOV: 11, DEZ: 12 };
+  function anoDaCompra(mes, mesVenc, anoVenc) { return mes > mesVenc ? anoVenc - 1 : anoVenc; }
+  function doisDig(n) { return ('0' + n).slice(-2); }
+
+  function lerFaturaItau(texto) {
+    var t = String(texto);
+    var linhas = t.replace(/\r/g, '').split('\n');
+    var venc = /Vencimento:\s*(\d{2})\/(\d{2})\/(\d{4})/i.exec(t) || /vencimento em:\s*(\d{2})\/(\d{2})\/(\d{4})/i.exec(t.replace(/\s+/g, ' '));
+    var mesV = venc ? Number(venc[2]) : new Date().getMonth() + 1, anoV = venc ? Number(venc[3]) : new Date().getFullYear();
+    var fc = /Cart[aã]o\s+\d{4}\.[X*•]{4}\.[X*•]{4}\.(\d{4})/i.exec(t);
+    var decl = /Total dos lan[cç]amentos atuais\s+([\d.]+,\d{2})/i.exec(t);
+    var dentro = false, itens = [];
+    linhas.forEach(function (bruta) {
+      var l = bruta.trim();
+      if (/Lan[cç]amentos:\s*compras e saques/i.test(l)) { dentro = true; return; }
+      if (/^Lan[cç]amentos no cart[aã]o|Total dos lan[cç]amentos atuais|Compras parceladas\s*-\s*pr[oó]ximas faturas/i.test(l)) { dentro = false; return; }
+      if (!dentro) return;
+      var m = /^(\d{2})\/(\d{2})\s+(.+?)\s+(-?)([\d.]+,\d{2})(?:\s{2,}\S.*)?$/.exec(l);
+      if (!m) return;
+      var desc = m[3], parc = /\s(\d{2})\/(\d{2})$/.exec(desc), p = null;
+      if (parc && Number(parc[2]) > 1 && Number(parc[1]) <= Number(parc[2])) { p = [Number(parc[1]), Number(parc[2])]; desc = desc.slice(0, parc.index); }
+      var mes = Number(m[2]);
+      var data = anoDaCompra(mes, mesV, anoV) + '-' + m[2] + '-' + m[1];
+      if (!dataValida(data)) return;
+      itens.push(itemFatura({
+        data: data, descricao: limparDescricaoBanco(desc) || 'Compra', valor: lerValor(m[5]) * (m[4] ? -1 : 1),
+        parcela_numero: p ? p[0] : 1, parcelas_total: p ? p[1] : 1, final: fc ? fc[1] : null, natureza: m[4] ? 'credito' : 'compra'
+      }));
+    });
+    return { formato: 'itau', itens: itens, ignoradas: 0, totalDeclarado: decl ? lerValor(decl[1]) : null };
+  }
+
+  function lerFaturaNubank(texto) {
+    var t = String(texto);
+    var linhas = t.replace(/\r/g, '').split('\n');
+    var venc = /FATURA\s+(\d{1,2})\s+([A-ZÇ]{3})\s+(\d{4})/.exec(t);
+    var mesV = venc ? MESES_NU[venc[2]] : new Date().getMonth() + 1, anoV = venc ? Number(venc[3]) : new Date().getFullYear();
+    var cab = /\n\s*[^\n]*?\s+R\$\s*([\d.]+,\d{2})\s*\n\s*\d{2}\s+[A-ZÇ]{3}\s+[•·*]{2,}/.exec(t);
+    var itens = [], ignoradas = 0, taxas = 0;
+    var dentro = false;
+    linhas.forEach(function (bruta) {
+      var l = bruta.trim();
+      if (/^TRANSA[CÇ][OÕ]ES\s+DE\s+\d{2}/i.test(l)) { dentro = true; return; }
+      if (!dentro) return;
+      var m = /^(\d{2})\s+([A-ZÇ]{3})\s+(?:[•·*]{2,}\s*(\d{4})\s+)?(.+?)\s+([-−]?)R\$\s*([\d.]+,\d{2})$/.exec(l);
+      if (!m || !MESES_NU[m[2]]) return;
+      var desc = m[4], neg = !!m[5], valor = lerValor(m[6]);
+      if (/^Pagamento em/i.test(desc)) { itens.push(itemFatura({ data: anoDaCompra(MESES_NU[m[2]], mesV, anoV) + '-' + doisDig(MESES_NU[m[2]]) + '-' + m[1], descricao: desc, valor: valor, natureza: 'pagamento' })); return; }
+      if (/^(Cr[eé]dito de atraso|Saldo em atraso|Juros de d[ií]vida encerrada|Encerramento de d[ií]vida)/i.test(desc)) { ignoradas++; return; }
+      var data = anoDaCompra(MESES_NU[m[2]], mesV, anoV) + '-' + doisDig(MESES_NU[m[2]]) + '-' + m[1];
+      var p = null, pm = /\s-\s*Parcela\s+(\d+)\/(\d+)$/i.exec(desc);
+      if (pm) { p = [Number(pm[1]), Number(pm[2])]; desc = desc.slice(0, pm.index); data = somarMeses(data, -(p[0] - 1)); }
+      if (/^(IOF|Multa|Juros)/i.test(desc) && !m[3]) taxas += valor;
+      itens.push(itemFatura({
+        data: data, descricao: limparDescricaoBanco(desc) || 'Compra', valor: valor * (neg ? -1 : 1),
+        parcela_numero: p ? p[0] : 1, parcelas_total: p ? p[1] : 1, final: m[3] || null, natureza: neg ? 'credito' : 'compra'
+      }));
+    });
+    return { formato: 'nubank', itens: itens, ignoradas: ignoradas, totalDeclarado: cab ? Math.round((lerValor(cab[1]) + taxas) * 100) / 100 : null };
+  }
+
   // Descobre se o texto é um CSV do Inter ou o texto copiado de uma fatura do PagBank.
   function lerFatura(texto) {
     var t = String(texto == null ? '' : texto).replace(/^﻿/, '');
     var primeira = (t.split(/\r?\n/).filter(function (l) { return l.trim(); })[0] || '');
     var r = null;
     if (/"?Data"?\s*[,;]\s*"?Lan[cç]amento/i.test(primeira)) r = lerFaturaInter(t);
+    else if (/TRANSA[CÇ][OÕ]ES\s+DE\s+\d{2}\s+[A-Z]{3}/.test(t) && /Nu Pagamentos|FATURA\s+\d{1,2}\s+[A-Z]{3}\s+\d{4}/.test(t)) r = lerFaturaNubank(t);
+    else if (/Lan[cç]amentos:\s*compras e saques/i.test(t)) r = lerFaturaItau(t);
     else if (/total parcial da fatura|fatura aberta/i.test(t) && /^\d{2}\/\d{2}$/m.test(t)) r = lerFaturaRennerSite(t);
     else if (/Lançamentos detalhados do período|Realize Sociedade|Compras parceladas\s*-\s*Pr[oó]ximas Faturas/i.test(t)) r = lerFaturaRenner(t);
     else r = lerFaturaPagBank(t);
@@ -911,7 +975,7 @@
     ehEstorno: ehEstorno,
     previsaoMeses: previsaoMeses, serieMensal: serieMensal,
     partirValor: partirValor,
-    valorDaFatura: valorDaFatura, limparDescricaoBanco: limparDescricaoBanco, lerFaturaInter: lerFaturaInter, lerFaturaRenner: lerFaturaRenner, lerFaturaRennerSite: lerFaturaRennerSite, lerExtratoPagBank: lerExtratoPagBank,
+    valorDaFatura: valorDaFatura, limparDescricaoBanco: limparDescricaoBanco, lerFaturaInter: lerFaturaInter, lerFaturaRenner: lerFaturaRenner, lerFaturaItau: lerFaturaItau, lerFaturaNubank: lerFaturaNubank, lerFaturaRennerSite: lerFaturaRennerSite, lerExtratoPagBank: lerExtratoPagBank,
     lerFaturaPagBank: lerFaturaPagBank, lerFatura: lerFatura, CATEGORIA_DO_BANCO: CATEGORIA_DO_BANCO,
     chaveCompra: chaveCompra, dataDaParcela: dataDaParcela,
     recorrentesDoMes: recorrentesDoMes, dataDaRecorrente: dataDaRecorrente,

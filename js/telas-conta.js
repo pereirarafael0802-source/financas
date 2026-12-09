@@ -239,7 +239,8 @@ window.TelasConta = function (ctx) {
   function formExtrato(c) {
     folha('Importar extrato: ' + c.nome,
       '<section class="cartao form-campos"><p class="suave">No app do banco (Caixa Tem, por exemplo) abra o extrato, copie o texto (ou do PDF) e cole aqui. Compras do cartão de crédito não entram aqui: elas vêm pela fatura.</p>' +
-      '<div><label for="ex-texto">Texto do extrato</label><textarea id="ex-texto" rows="6"></textarea></div>' +
+      '<div><label class="botao secundario" for="ex-arquivo">Escolher PDF do extrato</label><input id="ex-arquivo" class="so-leitor" type="file" accept=".pdf,application/pdf"></div>' +
+      '<div><label for="ex-texto">Ou cole o texto do extrato</label><textarea id="ex-texto" rows="6"></textarea></div>' +
       '<div id="ex-previa"></div></section>',
       '<button type="button" class="botao" id="ct-salvar">Ler extrato</button>');
     var lido = null;
@@ -308,6 +309,13 @@ window.TelasConta = function (ctx) {
         for (var k = 0; k < movs.length; k++) await B.inserirMovimento(movs[k]);
         await atualizarTudo((linhas.length + movs.length) + ' lançamentos importados');
       } catch (e) { erro.textContent = ctx.mensagemErro(e); botao.disabled = false; botao.textContent = 'Tentar de novo'; }
+    });
+    $('#ex-arquivo').addEventListener('change', async function () {
+      var f = this.files && this.files[0], erro = $('#ct-erro');
+      if (!f) return;
+      erro.textContent = 'Lendo o PDF…';
+      try { $('#ex-texto').value = await window.PdfTexto.lerPDF(await f.arrayBuffer()); erro.textContent = ''; lido = null; botao.textContent = 'Ler extrato'; botao.disabled = false; $('#ex-previa').innerHTML = ''; botao.click(); }
+      catch (e) { erro.textContent = e && e.message === 'sem-internet' ? 'Para ler PDF o app precisa de internet. Conecte ou cole o texto.' : 'Não consegui ler esse PDF. Cole o texto copiado dele.'; }
     });
     $('#ex-texto').focus();
   }
