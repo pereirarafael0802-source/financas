@@ -343,3 +343,7 @@ body.bloqueado { overflow: hidden; }
 
 .conta-linha { padding: 2px 0; }
 .apagado { opacity: .6; }
+
+.filtros { background: var(--cartao, #fff); border: 1px solid var(--borda); border-radius: 12px; padding: 10px 14px; }
+.filtros summary { cursor: pointer; font-weight: 600; min-height: 32px; display: flex; align-items: center; }
+.filtros .form-campos { margin-top: 10px; display: grid; gap: 10px; }

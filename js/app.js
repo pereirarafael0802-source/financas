@@ -408,12 +408,46 @@
       '<span class="item-valor ' + (l.tipo === 'receita' ? 'positivo' : 'negativo') + '">' + sinal + esc(U.formatarBRL(l.valor)) + '</span></button>';
   }
 
+  var filtro = { pessoa: '', cartao: '', conta: '', cat: '', min: '', max: '' };
+  function filtroAtivo() { return !!(filtro.pessoa || filtro.cartao || filtro.conta || filtro.cat || filtro.min || filtro.max); }
+
   function listaFiltrada() {
     var termo = U.semAcento(estado.busca).trim();
+    var min = filtro.min ? U.lerValor(filtro.min) : null, max = filtro.max ? U.lerValor(filtro.max) : null;
     return estado.lancs.filter(function (l) {
+      if (filtro.pessoa && l.pessoa_id !== filtro.pessoa) return false;
+      if (filtro.cartao && l.cartao_id !== filtro.cartao) return false;
+      if (filtro.conta && l.conta_id !== filtro.conta) return false;
+      if (filtro.cat && l.categoria_id !== filtro.cat) return false;
+      if (min !== null && min > 0 && Number(l.valor) < min) return false;
+      if (max !== null && max > 0 && Number(l.valor) > max) return false;
       if (!termo) return true;
       return U.semAcento(l.descricao).indexOf(termo) !== -1 || U.semAcento(catNome(l.categoria_id)).indexOf(termo) !== -1;
     });
+  }
+
+  function opcoesFiltro(lista, atual, rotulo) {
+    return '<option value="">' + rotulo + '</option>' + lista.map(function (x) {
+      return '<option value="' + esc(x.id) + '"' + (x.id === atual ? ' selected' : '') + '>' + esc(x.nome) + '</option>';
+    }).join('');
+  }
+
+  function htmlFiltros() {
+    return '<details class="filtros"' + (filtroAtivo() ? ' open' : '') + '><summary>Filtros' + (filtroAtivo() ? ' (ativos)' : '') + '</summary><div class="form-campos">' +
+      '<div><label for="fl-pessoa">Pessoa</label><select id="fl-pessoa">' + opcoesFiltro(estado.pessoas, filtro.pessoa, 'Todas') + '</select></div>' +
+      '<div><label for="fl-cartao">Cartão</label><select id="fl-cartao">' + opcoesFiltro(estado.cartoes, filtro.cartao, 'Todos') + '</select></div>' +
+      (estado.contas.length ? '<div><label for="fl-conta">Conta</label><select id="fl-conta">' + opcoesFiltro(estado.contas, filtro.conta, 'Todas') + '</select></div>' : '') +
+      '<div><label for="fl-cat">Categoria</label><select id="fl-cat">' + opcoesFiltro(estado.cats, filtro.cat, 'Todas') + '</select></div>' +
+      '<div class="duas-colunas"><div><label for="fl-min">Valor mínimo</label><input id="fl-min" type="text" inputmode="decimal" value="' + esc(filtro.min) + '" placeholder="0,00"></div>' +
+      '<div><label for="fl-max">Valor máximo</label><input id="fl-max" type="text" inputmode="decimal" value="' + esc(filtro.max) + '" placeholder="sem limite"></div></div>' +
+      '<button type="button" class="botao secundario pequeno" data-acao="limpar-filtros">Limpar filtros</button></div></details>';
+  }
+
+  function resumoFiltro() {
+    if (!filtroAtivo()) return '';
+    var l = listaFiltrada(), rec = 0, des = 0;
+    l.forEach(function (x) { if (x.tipo === 'receita') rec += Number(x.valor); else des += Number(x.valor); });
+    return '<p class="suave pequeno">' + l.length + ' lançamentos · entradas ' + U.formatarBRL(rec) + ' · saídas ' + U.formatarBRL(des) + '</p>';
   }
 
   function htmlLista() {
@@ -427,6 +461,7 @@
     return cabecalhoMes('Histórico') +
       '<div><label for="busca" class="so-leitor">Buscar lançamento</label>' +
       '<input id="busca" type="search" placeholder="Buscar por descrição ou categoria" value="' + esc(estado.busca) + '"></div>' +
+      htmlFiltros() + '<div id="resumo-filtro">' + resumoFiltro() + '</div>' +
       '<div id="lista">' + htmlLista() + '</div>';
   }
 
@@ -443,7 +478,7 @@
       '<button type="button" class="botao" data-acao="backup">Baixar backup (.json)</button></section>' +
       S.secaoHtml() +
       '<section class="cartao"><button type="button" class="botao secundario" data-acao="sair">Sair da conta</button></section>' +
-      '<p class="suave mini centro">Versão 5 · uso sem internet chega na próxima etapa.</p>';
+      '<p class="suave mini centro">Versão 20 · funciona sem internet.</p>';
   }
 
   function desenharTela() {
@@ -476,6 +511,17 @@
     if (estado.offline) tela.insertAdjacentHTML('afterbegin', faixaOffline());
     if (estado.aba === 'importar') I.ligar();
 
+    var chaves = { 'fl-pessoa': 'pessoa', 'fl-cartao': 'cartao', 'fl-conta': 'conta', 'fl-cat': 'cat', 'fl-min': 'min', 'fl-max': 'max' };
+    Object.keys(chaves).forEach(function (id) {
+      var el = $('#' + id);
+      if (el) el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', function () {
+        filtro[chaves[id]] = el.value;
+        $('#lista').innerHTML = htmlLista();
+        $('#resumo-filtro').innerHTML = resumoFiltro();
+      });
+    });
+    var fap = $('#f-ac-pessoa');
+    if (fap) fap.addEventListener('change', function () { estado.filtroAcerto = fap.value; desenharTela(); });
     var busca = $('#busca');
     if (busca) {
       busca.addEventListener('input', function () {
@@ -1058,6 +1104,7 @@
     else if (acao === 'tentar-de-novo') {
       if (!estado.cats.length) await abrirApp(); else await recarregar();
     }
+    else if (acao === 'limpar-filtros') { filtro = { pessoa: '', cartao: '', conta: '', cat: '', min: '', max: '' }; desenharTela(); }
     else if (acao === 'backup') await fazerBackup(false);
     else if (acao === 'ocultar-lembrete') { estado.ocultarLembrete = true; desenharTela(); }
     else if (acao === 'sair') await sairDaConta();

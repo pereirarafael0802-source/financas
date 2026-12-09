@@ -141,9 +141,13 @@ window.TelasFin = function (ctx) {
     html += '<div class="duas-colunas"><section class="cartao resumo-aviso"><div class="pequeno">Você deve</div><div class="valor-medio">' + brl(a.voceDeve) + '</div></section>' +
       '<section class="cartao resumo-ok"><div class="pequeno">Te devem</div><div class="valor-medio">' + brl(a.teDevem) + '</div></section></div>';
 
-    if (a.pendentes.length) {
-      html += '<section class="cartao"><h2 class="sub">Para confirmar</h2><p class="suave pequeno margem-baixo">Toque quando o acerto acontecer.</p>';
-      a.pendentes.forEach(function (p) {
+    html += '<div><label for="f-ac-pessoa" class="so-leitor">Filtrar por pessoa</label><select id="f-ac-pessoa"><option value="">Todas as pessoas</option>' +
+      estado.pessoas.map(function (x) { return '<option value="' + esc(x.id) + '"' + (estado.filtroAcerto === x.id ? ' selected' : '') + '>' + esc(x.nome) + '</option>'; }).join('') + '</select></div>';
+    var pendentes = a.pendentes.filter(function (p) { return !estado.filtroAcerto || p.pessoa_id === estado.filtroAcerto; });
+    if (pendentes.length) {
+      html += '<section class="cartao"><h2 class="sub">Para confirmar</h2><p class="suave pequeno margem-baixo">Toque quando o acerto acontecer.</p>' +
+        '<button type="button" class="botao secundario pequeno" data-acao="acertos-antigos">Marcar antigos como já acertados</button>';
+      pendentes.forEach(function (p) {
         var l = p.lanc;
         var info = l.parcelas_total > 1 ? 'Parcela ' + l.parcela_numero + ' de ' + l.parcelas_total + ' · ' : '';
         html += '<div class="pend"><div class="item-esq"><span class="item-desc">' + esc(nomePessoa(p.pessoa_id)) + ' · ' + esc(l.descricao) + '</span>' +
@@ -167,15 +171,18 @@ window.TelasFin = function (ctx) {
         '<button type="button" class="botao secundario pequeno" data-acao="novo-acerto" data-pessoa="' + esc(x.pessoa.id) + '" data-tipo="pagamento_enviado">Registrar pagamento</button></div></section>';
     });
 
-    if (estado.acertos.length) {
+    var movs = estado.acertos.filter(function (m) { return !estado.filtroAcerto || m.pessoa_id === estado.filtroAcerto; });
+    if (movs.length) {
+      var limite = estado.verTodosAcertos ? movs.length : 8;
       html += '<section class="cartao"><h2 class="sub">Movimentações</h2><div class="lista">' +
-        estado.acertos.slice(0, 8).map(function (m) {
-          var entra = m.tipo === 'pagamento_recebido' || m.tipo === 'emprestimo_feito';
-          return '<button type="button" class="item" data-acao="excluir-acerto" data-id="' + esc(m.id) + '" aria-label="Excluir movimentação">' +
+        movs.slice(0, limite).map(function (m) {
+          return '<button type="button" class="item" data-acao="editar-acerto" data-id="' + esc(m.id) + '" aria-label="Editar movimentação">' +
             '<span class="item-esq"><span class="item-desc">' + esc(nomePessoa(m.pessoa_id)) + ' · ' + esc(TIPOS_ACERTO[m.tipo] || m.tipo) + '</span>' +
             '<span class="item-sub">' + U.dataCurta(m.data) + (m.descricao ? ' · ' + esc(m.descricao) : '') + '</span></span>' +
             '<span class="item-valor">' + brl(m.valor) + '</span></button>';
-        }).join('') + '</div><p class="suave mini margem-sup">Toque em uma movimentação para excluir.</p></section>';
+        }).join('') + '</div>' +
+        (movs.length > limite ? '<button type="button" class="botao secundario pequeno margem-sup" data-acao="ver-todos-acertos">Ver todas (' + movs.length + ')</button>' : '') +
+        '<p class="suave mini margem-sup">Toque em uma movimentação para editar ou excluir.</p></section>';
     }
 
     html += '<button type="button" class="botao secundario" data-acao="nova-pessoa">+ Adicionar pessoa</button>';
@@ -237,8 +244,63 @@ window.TelasFin = function (ctx) {
     }
   }
 
-  function abrirFolhaAcerto(pessoaId, tipo) {
+  // Marca como acertados, sem mexer em nenhuma conta, os acertos antigos que já foram resolvidos fora do app.
+  function abrirFolhaAntigos() {
+    var a = calc();
+    var hj = U.hojeISO(), ma = Number(hj.slice(5, 7)) - 1, aa = Number(hj.slice(0, 4));
+    if (ma < 1) { ma = 12; aa--; }
+    var corte = aa + '-' + ('0' + ma).slice(-2) + '-01';
+    estado.form = { modo: 'antigos' };
+    $('#folha').innerHTML =
+      '<div class="folha-fundo" data-acao="fechar-folha"></div>' +
+      '<section class="folha" role="dialog" aria-modal="true" aria-labelledby="tit-folha">' +
+      '<header class="folha-topo"><button type="button" class="redondo" data-acao="fechar-folha" aria-label="Fechar">' + ctx.ICO.fechar + '</button>' +
+      '<h2 id="tit-folha">Já acertados</h2></header>' +
+      '<section class="cartao form-campos"><p class="suave">Marca como acertado tudo que tem data <strong>antes</strong> do dia escolhido. Não mexe em nenhuma conta e nem no saldo.</p>' +
+      '<div><label for="an-data">Antes de qual dia?</label><input id="an-data" type="date" value="' + corte + '"></div>' +
+      '<div><label for="an-pessoa">De quem?</label><select id="an-pessoa"><option value="">Todas as pessoas</option>' +
+      estado.pessoas.map(function (x) { return '<option value="' + esc(x.id) + '">' + esc(x.nome) + '</option>'; }).join('') + '</select></div>' +
+      '<p id="an-resumo" class="suave"></p></section>' +
+      '<p id="an-erro" class="erro" role="alert"></p>' +
+      '<div class="folha-rodape"><button type="button" class="botao" id="an-salvar">Marcar como acertado</button></div></section>';
+    document.body.classList.add('folha-aberta');
+    function alvo() {
+      var d = $('#an-data').value, p = $('#an-pessoa').value;
+      return a.pendentes.filter(function (x) { return x.lanc.data < d && (!p || x.pessoa_id === p); });
+    }
+    function resumo() {
+      var l = alvo(), soma = 0;
+      l.forEach(function (x) { soma += Number(x.lanc.valor); });
+      $('#an-resumo').textContent = l.length ? l.length + ' acertos (' + brl(soma) + ') serão marcados.' : 'Nenhum acerto antes dessa data.';
+      $('#an-salvar').disabled = !l.length;
+    }
+    $('#an-data').addEventListener('input', resumo);
+    $('#an-pessoa').addEventListener('change', resumo);
+    resumo();
+    $('#an-salvar').addEventListener('click', async function () {
+      var botao = $('#an-salvar'), erro = $('#an-erro'), l = alvo();
+      erro.textContent = ''; botao.disabled = true; botao.textContent = 'Salvando…';
+      try {
+        for (var i = 0; i < l.length; i++) {
+          await B.inserirAcerto({
+            pessoa_id: l[i].pessoa_id,
+            tipo: l[i].direcao === 'receber' ? 'pagamento_recebido' : 'pagamento_enviado',
+            valor: l[i].lanc.valor, data: l[i].lanc.data, descricao: l[i].lanc.descricao, lancamento_id: l[i].lanc.id
+          });
+        }
+        estado.acertos = await B.acertos();
+        ctx.fecharFolha(); ctx.desenharTela(); ctx.aviso(l.length + ' acertos marcados');
+      } catch (e) {
+        erro.textContent = ctx.mensagemErro(e) + ' Os que já foram marcados continuam marcados.';
+        estado.acertos = await B.acertos().catch(function () { return estado.acertos; });
+        botao.disabled = false; botao.textContent = 'Tentar de novo';
+      }
+    });
+  }
+
+  function abrirFolhaAcerto(pessoaId, tipo, mov) {
     var nome = nomePessoa(pessoaId);
+    if (mov) { tipo = mov.tipo; }
     var opcoes = [
       ['emprestimo_recebido', nome + ' me emprestou'],
       ['emprestimo_feito', 'Eu emprestei a ' + nome],
@@ -250,8 +312,9 @@ window.TelasFin = function (ctx) {
       '<div class="folha-fundo" data-acao="fechar-folha"></div>' +
       '<section class="folha" role="dialog" aria-modal="true" aria-labelledby="tit-folha">' +
       '<header class="folha-topo"><button type="button" class="redondo" data-acao="fechar-folha" aria-label="Fechar">' + ctx.ICO.fechar + '</button>' +
-      '<h2 id="tit-folha">Novo acerto com ' + esc(nome) + '</h2></header>' +
+      '<h2 id="tit-folha">' + (mov ? 'Editar acerto' : 'Novo acerto com ' + esc(nome)) + '</h2></header>' +
       '<section class="cartao form-campos">' +
+      (mov ? '<div><label for="a-pessoa">Pessoa</label><select id="a-pessoa">' + estado.pessoas.map(function (x) { return '<option value="' + esc(x.id) + '"' + (x.id === pessoaId ? ' selected' : '') + '>' + esc(x.nome) + '</option>'; }).join('') + '</select></div>' : '') +
       '<div><label for="a-tipo">O que aconteceu?</label><select id="a-tipo">' +
       opcoes.map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === tipo ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</select></div>' +
       '<div><label for="a-valor">Valor (R$)</label><input id="a-valor" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00"></div>' +
@@ -260,9 +323,15 @@ window.TelasFin = function (ctx) {
         ctx.contasAtivas().map(function (c) { return '<option value="' + esc(c.id) + '">' + esc(c.nome) + '</option>'; }).join('') + '</select></div>' : '') +
       '<div><label for="a-desc">Observação (opcional)</label><input id="a-desc" type="text" autocomplete="off"></div></section>' +
       '<p id="a-erro" class="erro" role="alert"></p>' +
-      '<div class="folha-rodape"><button type="button" class="botao" id="a-salvar">Salvar</button></div></section>';
+      '<div class="folha-rodape">' + (mov ? '<button type="button" class="botao perigo" id="a-excluir">Excluir</button>' : '') + '<button type="button" class="botao" id="a-salvar">Salvar</button></div></section>';
     document.body.classList.add('folha-aberta');
-    if ($('#a-conta')) $('#a-conta').value = ctx.contaPadrao() || '';
+    if ($('#a-conta')) $('#a-conta').value = mov ? (mov.conta_id || '') : (ctx.contaPadrao() || '');
+    if (mov) {
+      $('#a-valor').value = U.formatarNumero(Number(mov.valor));
+      $('#a-data').value = mov.data;
+      $('#a-desc').value = mov.descricao || '';
+      $('#a-excluir').addEventListener('click', function () { ctx.fecharFolha(); excluirAcerto(mov.id); });
+    }
     $('#a-valor').focus();
 
     $('#a-salvar').addEventListener('click', async function () {
@@ -276,13 +345,13 @@ window.TelasFin = function (ctx) {
       botao.disabled = true;
       botao.textContent = 'Salvando…';
       try {
-        var novo = { pessoa_id: pessoaId, tipo: $('#a-tipo').value, valor: valor, data: data, descricao: $('#a-desc').value.trim() || null };
+        var novo = { pessoa_id: mov ? $('#a-pessoa').value : pessoaId, tipo: $('#a-tipo').value, valor: valor, data: data, descricao: $('#a-desc').value.trim() || null };
         if ($('#a-conta')) novo.conta_id = $('#a-conta').value || null;
-        await B.inserirAcerto(novo);
+        if (mov) await B.atualizarAcerto(mov.id, novo); else await B.inserirAcerto(novo);
         estado.acertos = await B.acertos();
         ctx.fecharFolha();
         ctx.desenharTela();
-        ctx.aviso('Acerto registrado');
+        ctx.aviso(mov ? 'Acerto atualizado' : 'Acerto registrado');
       } catch (e) {
         erro.textContent = ctx.mensagemErro(e);
         botao.disabled = false;
@@ -403,6 +472,9 @@ window.TelasFin = function (ctx) {
       if (c) abrirFolhaCartao(c);
       return true;
     }
+    if (nome === 'editar-acerto') { var m = estado.acertos.filter(function (x) { return x.id === alvo.getAttribute('data-id'); })[0]; if (m) abrirFolhaAcerto(m.pessoa_id, m.tipo, m); return true; }
+    if (nome === 'ver-todos-acertos') { estado.verTodosAcertos = true; ctx.desenharTela(); return true; }
+    if (nome === 'acertos-antigos') { abrirFolhaAntigos(); return true; }
     if (nome === 'quitar') { quitar(alvo.getAttribute('data-id')); return true; }
     if (nome === 'excluir-acerto') { excluirAcerto(alvo.getAttribute('data-id')); return true; }
     if (nome === 'nova-pessoa') { novaPessoa(); return true; }

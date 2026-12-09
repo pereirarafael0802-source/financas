@@ -61,6 +61,7 @@ window.TelasConta = function (ctx) {
         '<button type="button" class="link" data-acao="conta-editar" data-id="' + esc(c.id) + '">Editar</button></div>' +
         '<div class="valor-medio">' + brl(saldoDe(c)) + '</div>' +
         '<div class="linha-sp"><button type="button" class="botao secundario pequeno" data-acao="conta-ajustar" data-id="' + esc(c.id) + '">Ajustar saldo</button>' +
+        '<button type="button" class="botao secundario pequeno" data-acao="conta-rendimento" data-id="' + esc(c.id) + '">Rendimento</button>' +
         '<button type="button" class="botao secundario pequeno" data-acao="ext-abrir" data-id="' + esc(c.id) + '">Importar extrato</button></div></section>';
     }).join('');
     if (estado.movsOk) {
@@ -235,6 +236,30 @@ window.TelasConta = function (ctx) {
     catch (e) { ctx.aviso(ctx.mensagemErro(e)); }
   }
 
+  /* ---------- rendimento da conta (caixinha, CDB, poupança...) ---------- */
+  function formRendimento(c) {
+    folha('Rendimento: ' + c.nome,
+      '<section class="cartao form-campos"><p class="suave">Quanto a conta rendeu. O valor entra como receita (categoria Rendimentos) e soma no saldo de <strong>' + esc(c.nome) + '</strong>.</p>' +
+      '<div><label for="rd-valor">Valor (R$)</label><input id="rd-valor" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00"></div>' +
+      '<div><label for="rd-data">Data</label><input id="rd-data" type="date" value="' + U.hojeISO() + '"></div></section>',
+      '<button type="button" class="botao" id="ct-salvar">Salvar</button>');
+    $('#rd-valor').focus();
+    $('#ct-salvar').addEventListener('click', async function () {
+      var erro = $('#ct-erro'), valor = U.lerValor($('#rd-valor').value), data = $('#rd-data').value;
+      erro.textContent = '';
+      if (!(valor > 0)) { erro.textContent = 'Informe o valor do rendimento.'; return; }
+      if (!U.dataValida(data)) { erro.textContent = 'Escolha uma data válida.'; return; }
+      var botao = $('#ct-salvar'); botao.disabled = true; botao.textContent = 'Salvando…';
+      try {
+        var cat = estado.cats.filter(function (k) { return k.tipo === 'receita' && /rendimento/i.test(k.nome); })[0];
+        if (!cat) cat = await B.inserirCategoria('Rendimentos', 'receita');
+        await B.inserir([{ tipo: 'receita', descricao: 'Rendimento ' + c.nome, valor: valor, data: data, mes_competencia: data.slice(0, 7) + '-01',
+          categoria_id: cat.id, conta_id: c.id, parcela_numero: 1, parcelas_total: 1 }]);
+        await atualizarTudo('Rendimento registrado');
+      } catch (e) { erro.textContent = ctx.mensagemErro(e); botao.disabled = false; botao.textContent = 'Tentar de novo'; }
+    });
+  }
+
   /* ---------- importar extrato da conta ---------- */
   function formExtrato(c) {
     folha('Importar extrato: ' + c.nome,
@@ -321,6 +346,7 @@ window.TelasConta = function (ctx) {
   }
 
   function acao(nome, alvo) {
+    if (nome === 'conta-rendimento') { var r = achar(alvo.getAttribute('data-id')); if (r) formRendimento(r); return true; }
     if (nome === 'ext-abrir') { var e = achar(alvo.getAttribute('data-id')); if (e) formExtrato(e); return true; }
     if (nome === 'transferir') { formTransferir(); return true; }
     if (nome === 'pagar-fatura') { formFatura(alvo.getAttribute('data-cartao'), alvo.getAttribute('data-vence'), Number(alvo.getAttribute('data-valor'))); return true; }

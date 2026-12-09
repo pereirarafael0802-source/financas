@@ -179,6 +179,10 @@
     await ok(sb.from('acertos').insert([acerto]));
   }
 
+  async function atualizarAcerto(id, campos) {
+    await ok(sb.from('acertos').update(campos).eq('id', id));
+  }
+
   async function excluirAcerto(id) {
     await ok(sb.from('acertos').delete().eq('id', id));
   }
@@ -251,7 +255,7 @@
     lancamentosRecorrentes: lancamentosRecorrentes,
     pessoas: pessoas, inserirPessoa: inserirPessoa,
     cartoes: cartoes, inserirCartao: inserirCartao, atualizarCartao: atualizarCartao,
-    acertos: acertos, inserirAcerto: inserirAcerto, excluirAcerto: excluirAcerto,
+    acertos: acertos, inserirAcerto: inserirAcerto, atualizarAcerto: atualizarAcerto, excluirAcerto: excluirAcerto,
     metas: metas, inserirMeta: inserirMeta, atualizarMeta: atualizarMeta, excluirMeta: excluirMeta,
     contas: contas, inserirConta: inserirConta, atualizarConta: atualizarConta, lancamentosDeContas: lancamentosDeContas,
     movimentos: movimentos, inserirMovimento: inserirMovimento, excluirMovimento: excluirMovimento,
