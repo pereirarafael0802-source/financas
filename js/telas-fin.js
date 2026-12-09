@@ -151,9 +151,11 @@ window.TelasFin = function (ctx) {
         total += sinal * Number(l.valor);
         var sub = U.dataCurta(l.data) + (l.parcelas_total > 1 ? ' · parcela ' + l.parcela_numero + '/' + l.parcelas_total : '') + (c ? ' · ' + c.nome : '') +
           (tipo === 'compras' ? (quit[l.id] ? ' · já acertado' : ' · a acertar') : ' · fatura de ' + U.soNomeDoMes(l.mes_competencia).slice(0, 3).toLowerCase());
-        linhas.push({ data: l.data, html: '<button type="button" class="item" data-acao="editar" data-id="' + esc(l.id) + '">' +
+        var pendente = tipo === 'compras' && !quit[l.id];
+        linhas.push({ data: l.data, html: '<div class="pend"><button type="button" class="item" data-acao="editar" data-id="' + esc(l.id) + '">' +
           '<span class="item-esq"><span class="item-desc">' + esc(l.descricao) + '</span><span class="item-sub">' + esc(sub) + '</span></span>' +
-          '<span class="item-valor">' + brl(l.valor) + '</span></button>' });
+          '<span class="item-valor">' + brl(l.valor) + '</span></button>' +
+          (pendente ? '<button type="button" class="botao pequeno botao-fixo ' + (sinal > 0 ? '' : 'secundario') + '" data-acao="quitar-det" data-id="' + esc(l.id) + '" data-pessoa="' + esc(pid) + '" data-tipo="' + tipo + '">' + (sinal > 0 ? 'Recebi' : 'Paguei') + '</button>' : '') + '</div>' });
       });
     } else {
       estado.acertos.forEach(function (m) {
@@ -173,7 +175,7 @@ window.TelasFin = function (ctx) {
       '<header class="folha-topo"><button type="button" class="redondo" data-acao="fechar-folha" aria-label="Fechar">' + ctx.ICO.fechar + '</button>' +
       '<h2 id="tit-folha">' + esc(nomePessoa(pid)) + ' · ' + titulos[tipo] + '</h2></header>' +
       '<section class="cartao">' + (linhas.length ? '<div class="lista">' + linhas.map(function (x) { return x.html; }).join('') + '</div>' +
-        '<p class="suave mini margem-sup">' + linhas.length + ' itens · ' + brl(total) + '. Toque em um item para editar.</p>' : '<p class="vazio">Nada por aqui.</p>') + '</section></section>';
+        '<p class="suave mini margem-sup">' + linhas.length + ' itens · ' + brl(total) + '. Toque em um item para editar. "Paguei" e "Recebi" mexem no saldo da conta padrão; para itens antigos já resolvidos, use "Marcar antigos como já acertados".</p>' : '<p class="vazio">Nada por aqui.</p>') + '</section></section>';
     document.body.classList.add('folha-aberta');
   }
 
@@ -521,6 +523,7 @@ window.TelasFin = function (ctx) {
       if (c) abrirFolhaCartao(c);
       return true;
     }
+    if (nome === 'quitar-det') { var pd = alvo.getAttribute('data-pessoa'), td = alvo.getAttribute('data-tipo'); quitar(alvo.getAttribute('data-id')).then(function () { abrirDetalhe(pd, td); }); return true; }
     if (nome === 'detalhe-pessoa') { abrirDetalhe(alvo.getAttribute('data-pessoa'), alvo.getAttribute('data-tipo')); return true; }
     if (nome === 'editar-acerto') { var m = estado.acertos.filter(function (x) { return x.id === alvo.getAttribute('data-id'); })[0]; if (m) abrirFolhaAcerto(m.pessoa_id, m.tipo, m); return true; }
     if (nome === 'ver-todos-acertos') { estado.verTodosAcertos = true; ctx.desenharTela(); return true; }
