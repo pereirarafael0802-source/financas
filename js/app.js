@@ -170,7 +170,8 @@
       if (a !== b) { erro.textContent = 'As duas senhas não são iguais.'; return; }
       botao.disabled = true; botao.textContent = 'Salvando…';
       try {
-        await B.novaSenha(a);
+        try { await B.novaSenha(a); }
+        catch (e1) { if (!/same password|different from the old/i.test((e1 && e1.message) || '')) throw e1; /* é a senha que ela já tem: serve */ }
         try { history.replaceState(null, '', location.pathname); } catch (e2) { /* sem problema */ }
         if (await S.bloquear()) await abrirApp();
       } catch (e) {
