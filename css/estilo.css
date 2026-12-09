@@ -347,3 +347,5 @@ body.bloqueado { overflow: hidden; }
 .filtros { background: var(--cartao, #fff); border: 1px solid var(--borda); border-radius: 12px; padding: 10px 14px; }
 .filtros summary { cursor: pointer; font-weight: 600; min-height: 32px; display: flex; align-items: center; }
 .filtros .form-campos { margin-top: 10px; display: grid; gap: 10px; }
+
+.linha-det { width: 100%; background: none; border: 0; padding: 6px 0; color: inherit; font: inherit; text-align: left; cursor: pointer; min-height: 36px; }

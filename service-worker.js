@@ -4,7 +4,7 @@
  * e só usa a cópia guardada se estiver sem conexão.
  * Os dados do Supabase NUNCA são guardados aqui: sempre vêm direto da nuvem.
  */
-var VERSAO = 'financas-v20';
+var VERSAO = 'financas-v21';
 var ARQUIVOS = [
   './', './index.html', './css/estilo.css',
   './js/config.js', './js/util.js', './js/banco.js', './js/telas-fin.js', './js/telas-rec.js', './js/telas-imp.js', './js/telas-ana.js', './js/telas-cad.js', './js/pdf-texto.js', './js/telas-conta.js', './js/telas-meta.js', './js/seguranca.js', './js/app.js',

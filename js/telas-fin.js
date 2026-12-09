@@ -129,6 +129,54 @@ window.TelasFin = function (ctx) {
     return '<div class="linha-sp pequeno"><span class="suave">' + rotulo + '</span><span>' + falaSaldo(v) + '</span></div>';
   }
 
+  function linhaDet(rotulo, texto, pid, tipo) {
+    return '<button type="button" class="linha-sp pequeno linha-det" data-acao="detalhe-pessoa" data-pessoa="' + esc(pid) + '" data-tipo="' + tipo + '">' +
+      '<span class="suave">' + rotulo + ' ›</span><span>' + texto + '</span></button>';
+  }
+
+  // Lista o que compõe cada valor da pessoa: toque num item para ver de onde veio e editar.
+  function abrirDetalhe(pid, tipo) {
+    var titulos = { compras: 'Compras no cartão', porvir: 'Ainda por vir', emprestimos: 'Empréstimos', pagamentos: 'Pagamentos já feitos' };
+    var quit = quitados(), mes = mesAtual(), linhas = [], total = 0;
+    var cartoes = {};
+    estado.cartoes.forEach(function (c) { cartoes[c.id] = c; });
+    if (tipo === 'compras' || tipo === 'porvir') {
+      estado.relac.forEach(function (l) {
+        if (l.tipo !== 'despesa') return;
+        var c = l.cartao_id ? cartoes[l.cartao_id] : null, dono = null, sinal = 0;
+        if (l.pessoa_id && (!c || !c.dono_id)) { dono = l.pessoa_id; sinal = 1; }
+        else if (!l.pessoa_id && c && c.dono_id) { dono = c.dono_id; sinal = -1; }
+        if (dono !== pid) return;
+        if ((tipo === 'porvir') !== (l.mes_competencia > mes)) return;
+        total += sinal * Number(l.valor);
+        var sub = U.dataCurta(l.data) + (l.parcelas_total > 1 ? ' · parcela ' + l.parcela_numero + '/' + l.parcelas_total : '') + (c ? ' · ' + c.nome : '') +
+          (tipo === 'compras' ? (quit[l.id] ? ' · já acertado' : ' · a acertar') : ' · fatura de ' + U.soNomeDoMes(l.mes_competencia).slice(0, 3).toLowerCase());
+        linhas.push({ data: l.data, html: '<button type="button" class="item" data-acao="editar" data-id="' + esc(l.id) + '">' +
+          '<span class="item-esq"><span class="item-desc">' + esc(l.descricao) + '</span><span class="item-sub">' + esc(sub) + '</span></span>' +
+          '<span class="item-valor">' + brl(l.valor) + '</span></button>' });
+      });
+    } else {
+      estado.acertos.forEach(function (m) {
+        if (m.pessoa_id !== pid) return;
+        var emp = m.tipo === 'emprestimo_feito' || m.tipo === 'emprestimo_recebido';
+        if (emp !== (tipo === 'emprestimos')) return;
+        total += Number(m.valor);
+        linhas.push({ data: m.data, html: '<button type="button" class="item" data-acao="editar-acerto" data-id="' + esc(m.id) + '">' +
+          '<span class="item-esq"><span class="item-desc">' + esc(TIPOS_ACERTO[m.tipo] || m.tipo) + '</span><span class="item-sub">' + U.dataCurta(m.data) + (m.descricao ? ' · ' + esc(m.descricao) : '') + '</span></span>' +
+          '<span class="item-valor">' + brl(m.valor) + '</span></button>' });
+      });
+    }
+    linhas.sort(function (a, b) { return a.data < b.data ? 1 : -1; });
+    $('#folha').innerHTML =
+      '<div class="folha-fundo" data-acao="fechar-folha"></div>' +
+      '<section class="folha" role="dialog" aria-modal="true" aria-labelledby="tit-folha">' +
+      '<header class="folha-topo"><button type="button" class="redondo" data-acao="fechar-folha" aria-label="Fechar">' + ctx.ICO.fechar + '</button>' +
+      '<h2 id="tit-folha">' + esc(nomePessoa(pid)) + ' · ' + titulos[tipo] + '</h2></header>' +
+      '<section class="cartao">' + (linhas.length ? '<div class="lista">' + linhas.map(function (x) { return x.html; }).join('') + '</div>' +
+        '<p class="suave mini margem-sup">' + linhas.length + ' itens · ' + brl(total) + '. Toque em um item para editar.</p>' : '<p class="vazio">Nada por aqui.</p>') + '</section></section>';
+    document.body.classList.add('folha-aberta');
+  }
+
   function telaAcertos() {
     var a = calc();
     var html = '<header class="topo"><div><div class="suave pequeno">Quem deve a quem</div><h1 class="titulo-mes">Acertos</h1></div></header>';
@@ -163,9 +211,10 @@ window.TelasFin = function (ctx) {
       var pg = Math.abs(x.pagamentos);
       html += '<section class="cartao pilha"><div class="linha-sp"><h3 class="nome-cartao">' + esc(x.pessoa.nome) + '</h3>' +
         '<strong class="' + (x.saldo > 0 ? 'positivo' : x.saldo < 0 ? 'aviso-cor' : 'suave') + '">' + (x.saldo ? falaSaldo(x.saldo) : 'Tudo certo') + '</strong></div>' +
-        linhaSaldo('Empréstimos', x.emprestimos) + linhaSaldo('Compras no cartão', x.compras) +
-        (pg ? '<div class="linha-sp pequeno"><span class="suave">Pagamentos já feitos</span><span>' + brl(pg) + '</span></div>' : '') +
-        (x.qtdPorVir ? linhaSaldo('Ainda por vir (' + x.qtdPorVir + (x.qtdPorVir === 1 ? ' parcela' : ' parcelas') + ')', x.porVir) : '') +
+        (x.emprestimos ? linhaDet('Empréstimos', falaSaldo(x.emprestimos), x.pessoa.id, 'emprestimos') : '') +
+        (x.compras ? linhaDet('Compras no cartão', falaSaldo(x.compras), x.pessoa.id, 'compras') : '') +
+        (pg ? linhaDet('Pagamentos já feitos', brl(pg), x.pessoa.id, 'pagamentos') : '') +
+        (x.qtdPorVir ? linhaDet('Ainda por vir (' + x.qtdPorVir + (x.qtdPorVir === 1 ? ' parcela' : ' parcelas') + ')', falaSaldo(x.porVir), x.pessoa.id, 'porvir') : '') +
         '<div class="botoes-duplos">' +
         '<button type="button" class="botao secundario pequeno" data-acao="novo-acerto" data-pessoa="' + esc(x.pessoa.id) + '" data-tipo="emprestimo_recebido">Registrar empréstimo</button>' +
         '<button type="button" class="botao secundario pequeno" data-acao="novo-acerto" data-pessoa="' + esc(x.pessoa.id) + '" data-tipo="pagamento_enviado">Registrar pagamento</button></div></section>';
@@ -472,6 +521,7 @@ window.TelasFin = function (ctx) {
       if (c) abrirFolhaCartao(c);
       return true;
     }
+    if (nome === 'detalhe-pessoa') { abrirDetalhe(alvo.getAttribute('data-pessoa'), alvo.getAttribute('data-tipo')); return true; }
     if (nome === 'editar-acerto') { var m = estado.acertos.filter(function (x) { return x.id === alvo.getAttribute('data-id'); })[0]; if (m) abrirFolhaAcerto(m.pessoa_id, m.tipo, m); return true; }
     if (nome === 'ver-todos-acertos') { estado.verTodosAcertos = true; ctx.desenharTela(); return true; }
     if (nome === 'acertos-antigos') { abrirFolhaAntigos(); return true; }

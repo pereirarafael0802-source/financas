@@ -1097,7 +1097,8 @@
     }
     else if (acao === 'novo') { if (estado.offline) aviso('Sem internet: só dá para lançar quando a conexão voltar.'); else abrirFolha(null); }
     else if (acao === 'editar') {
-      var l = estado.lancs.filter(function (x) { return x.id === alvo.getAttribute('data-id'); })[0];
+      var idl = alvo.getAttribute('data-id');
+      var l = estado.lancs.filter(function (x) { return x.id === idl; })[0] || estado.relac.filter(function (x) { return x.id === idl; })[0];
       if (l) abrirFolha(l);
     }
     else if (acao === 'fechar-folha') fecharFolha();
