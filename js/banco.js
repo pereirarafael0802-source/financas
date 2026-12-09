@@ -38,6 +38,14 @@
     return r.data.session;
   }
 
+  // Cria uma conta nova. Se o Supabase exigir confirmação por e-mail, devolve null (a pessoa confirma e depois entra).
+  async function criarConta(email, senha) {
+    var r = await sb.auth.signUp({ email: email, password: senha });
+    if (r.error) throw new Error(r.error.message);
+    if (r.data && r.data.user && r.data.user.identities && r.data.user.identities.length === 0) throw new Error('User already registered');
+    return r.data.session || null;
+  }
+
   async function sair() {
     await sb.auth.signOut();
   }
@@ -247,7 +255,7 @@
   }
 
   raiz.Banco = {
-    iniciar: iniciar, sessao: sessao, entrar: entrar, sair: sair,
+    iniciar: iniciar, sessao: sessao, entrar: entrar, criarConta: criarConta, sair: sair,
     categorias: categorias, regras: regras, salvarRegra: salvarRegra,
     lancamentos: lancamentos, inserir: inserir, atualizar: atualizar, excluir: excluir,
     lancamentosRelacionados: lancamentosRelacionados,

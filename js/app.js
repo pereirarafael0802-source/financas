@@ -73,6 +73,12 @@
     var m = (e && e.message) || String(e);
     if (/failed to fetch|networkerror|load failed/i.test(m)) return 'Sem conexão com a internet. Tente de novo.';
     if (/invalid login credentials/i.test(m)) return 'E-mail ou senha incorretos.';
+    if (/already registered|already been registered/i.test(m)) return 'Esse e-mail já tem conta. Volte e toque em Entrar.';
+    if (/at least 6|weak password|should be at least/i.test(m)) return 'A senha precisa ter pelo menos 6 caracteres.';
+    if (/signups? (not allowed|disabled)|signup is disabled/i.test(m)) return 'O cadastro está desativado no momento. Peça ao Rafael para criar sua conta.';
+    if (/rate limit|too many requests|over_email_send_rate_limit/i.test(m)) return 'Muitas tentativas seguidas. Espere alguns minutos e tente de novo.';
+    if (/invalid.*email|unable to validate email/i.test(m)) return 'Esse e-mail não parece válido. Confira e tente de novo.';
+    if (/email not confirmed/i.test(m)) return 'Falta confirmar seu e-mail. Abra o e-mail que enviamos e toque no link de confirmação.';
     if (/duplicate key/i.test(m)) return 'Já existe uma pessoa com esse nome.';
     if (/supabase-indisponivel/.test(m)) return 'Não consegui carregar o serviço de dados. Verifique a internet e recarregue a página.';
     return m;
@@ -118,19 +124,24 @@
 
   /* ---------- login ---------- */
 
-  function telaLogin() {
+  function telaLogin(criar, aviso0) {
     raiz.innerHTML =
       '<main class="login"><div class="login-caixa">' +
-      '<h1>Finanças</h1><p class="suave">Entre com o e-mail e a senha que você criou.</p>' +
+      '<h1>Finanças</h1><p class="suave">' + (criar ? 'Crie sua conta com um e-mail e uma senha (mínimo 6 caracteres). Seus dados ficam só seus.' : 'Entre com o e-mail e a senha que você criou.') + '</p>' +
+      (aviso0 ? '<p class="suave" role="status"><strong>' + esc(aviso0) + '</strong></p>' : '') +
       '<form id="form-login" novalidate>' +
       '<label for="login-email">E-mail</label>' +
       '<input id="login-email" type="email" autocomplete="username" inputmode="email" required>' +
       '<label for="login-senha">Senha</label>' +
-      '<input id="login-senha" type="password" autocomplete="current-password" required>' +
+      '<input id="login-senha" type="password" autocomplete="' + (criar ? 'new-password' : 'current-password') + '" required>' +
+      (criar ? '<label for="login-senha2">Repita a senha</label><input id="login-senha2" type="password" autocomplete="new-password" required>' : '') +
       '<p id="login-erro" class="erro" role="alert"></p>' +
-      '<button type="submit" class="botao">Entrar</button>' +
-      '</form></div></main><div id="aviso" class="aviso" role="status" aria-live="polite"></div>';
+      '<button type="submit" class="botao">' + (criar ? 'Criar conta' : 'Entrar') + '</button>' +
+      '</form>' +
+      '<p class="centro margem-sup"><button type="button" class="link" id="login-trocar">' + (criar ? 'Já tenho conta · Entrar' : 'Não tenho conta · Criar conta') + '</button></p>' +
+      '</div></main><div id="aviso" class="aviso" role="status" aria-live="polite"></div>';
 
+    $('#login-trocar').addEventListener('click', function () { telaLogin(!criar); });
     $('#form-login').addEventListener('submit', async function (ev) {
       ev.preventDefault();
       var email = $('#login-email').value.trim();
@@ -139,16 +150,26 @@
       var botao = $('#form-login button');
       erro.textContent = '';
       if (!email || !senha) { erro.textContent = 'Preencha o e-mail e a senha.'; return; }
+      if (criar) {
+        if (senha.length < 6) { erro.textContent = 'A senha precisa ter pelo menos 6 caracteres.'; return; }
+        if (senha !== $('#login-senha2').value) { erro.textContent = 'As duas senhas não são iguais.'; return; }
+      }
       botao.disabled = true;
-      botao.textContent = 'Entrando…';
+      botao.textContent = criar ? 'Criando…' : 'Entrando…';
       try {
-        var s = await B.entrar(email, senha);
-        estado.usuario = s.user;
+        var sessao;
+        if (criar) {
+          sessao = await B.criarConta(email, senha);
+          if (!sessao) { telaLogin(false, 'Conta criada! Enviamos um e-mail de confirmação para ' + email + '. Toque no link dele e depois entre aqui.'); return; }
+        } else {
+          sessao = await B.entrar(email, senha);
+        }
+        estado.usuario = sessao.user;
         await abrirApp();
       } catch (e) {
         erro.textContent = mensagemErro(e);
         botao.disabled = false;
-        botao.textContent = 'Entrar';
+        botao.textContent = criar ? 'Criar conta' : 'Entrar';
       }
     });
   }
