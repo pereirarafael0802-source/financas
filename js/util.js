@@ -713,6 +713,77 @@
     return { formato: 'nubank', itens: itens, ignoradas: ignoradas, totalDeclarado: cab ? Math.round((lerValor(cab[1]) + taxas) * 100) / 100 : null };
   }
 
+  /* ---------- formato desconhecido: tenta OFX, CSV com cabeçalho e linhas "data descrição valor" ---------- */
+  function lerFaturaGenerica(texto, hoje) {
+    hoje = hoje || hojeISO();
+    var t = String(texto), itens = [];
+    var ano = function (dm, mes) { var a = Number(hoje.slice(0, 4)), x = a + '-' + mes + '-' + dm; return x > hoje ? (a - 1) + '-' + mes + '-' + dm : x; };
+    function num(x) { x = String(x).replace(/[R$\s]/g, ''); var neg = /^-|^\(|-$/.test(x); x = x.replace(/[-()]/g, ''); if (/,\d{1,2}$/.test(x)) x = x.replace(/\./g, '').replace(',', '.'); return (neg ? -1 : 1) * parseFloat(x); }
+    function parcDe(desc) {
+      var m = /\b(?:parc(?:ela)?\.?\s*)?(\d{1,2})\s*(?:\/|de)\s*(\d{1,2})\s*$/i.exec(desc);
+      if (m && Number(m[2]) > 1 && Number(m[1]) <= Number(m[2])) return { n: Number(m[1]), t: Number(m[2]), desc: desc.slice(0, m.index).trim() };
+      return null;
+    }
+    function add(data, desc, valor) {
+      if (!dataValida(data) || !(Math.abs(valor) > 0) || isNaN(valor)) return;
+      var pc = parcDe(desc), n = 1, tt = 1;
+      if (pc) { n = pc.n; tt = pc.t; desc = pc.desc || desc; }
+      if (/pagamento (de )?fatura|pagamento recebido|pagto fatura|pgto fatura/i.test(desc)) { itens.push(itemFatura({ data: data, descricao: desc, valor: valor, natureza: 'pagamento' })); return; }
+      itens.push(itemFatura({ data: data, descricao: limparDescricaoBanco(desc) || 'Compra', valor: valor, parcela_numero: n, parcelas_total: tt,
+        natureza: valor < 0 && !/^-?\d/.test('') ? 'compra' : 'compra' }));
+    }
+    var ofx = /<STMTTRN>/i.test(t);
+    if (ofx) {
+      var blocos = t.split(/<STMTTRN>/i).slice(1);
+      blocos.forEach(function (b) {
+        var d = /<DTPOSTED>\s*(\d{4})(\d{2})(\d{2})/i.exec(b), v = /<TRNAMT>\s*([-+]?[\d.,]+)/i.exec(b);
+        var m = /<MEMO>\s*([^<\r\n]+)/i.exec(b) || /<NAME>\s*([^<\r\n]+)/i.exec(b);
+        if (!d || !v) return;
+        var valor = parseFloat(v[1].replace(',', '.'));
+        var data = d[1] + '-' + d[2] + '-' + d[3];
+        var desc = (m ? m[1] : 'Lançamento').trim();
+        if (valor > 0) { itens.push(itemFatura({ data: data, descricao: limparDescricaoBanco(desc), valor: valor, natureza: /pagamento|pgto|pagto/i.test(desc) ? 'pagamento' : 'credito' })); return; }
+        var pc = parcDe(desc);
+        itens.push(itemFatura({ data: data, descricao: limparDescricaoBanco(pc ? pc.desc : desc) || 'Compra', valor: valor, parcela_numero: pc ? pc.n : 1, parcelas_total: pc ? pc.t : 1, natureza: 'compra' }));
+      });
+      return itens.length ? { formato: 'generico', itens: itens, ignoradas: 0, totalDeclarado: null } : null;
+    }
+    var linhas = t.replace(/\r/g, '').split('\n');
+    var sep = /;/.test(linhas[0]) ? ';' : (/\t/.test(linhas[0]) ? '\t' : ',');
+    var cab = linhas[0].split(sep).map(function (c) { return semAcento(c.replace(/"/g, '')).toLowerCase().trim(); });
+    var iData = cab.findIndex(function (c) { return /^data/.test(c); });
+    var iDesc = cab.findIndex(function (c) { return /descri|historico|estabelec|lancamento|detalhe/.test(c); });
+    var iVal = cab.findIndex(function (c) { return /^valor|montante/.test(c); });
+    if (iData >= 0 && iDesc >= 0 && iVal >= 0) {
+      for (var i = 1; i < linhas.length; i++) {
+        var c = linhas[i].split(sep).map(function (x) { return x.replace(/^"|"$/g, '').trim(); });
+        var d = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(c[iData] || '') ;
+        var data = d ? d[3] + '-' + d[2] + '-' + d[1] : (/^\d{4}-\d{2}-\d{2}$/.test(c[iData] || '') ? c[iData] : null);
+        if (!data) continue;
+        var valor = num(c[iVal] || '');
+        if (valor < 0 && sep !== ';' && false) valor = -valor;
+        add(data, c[iDesc] || '', Math.abs(valor));
+      }
+      return itens.length ? { formato: 'generico', itens: itens, ignoradas: 0, totalDeclarado: null } : null;
+    }
+    var venc = /(?:vencimento|vence)[^\d]{0,20}(\d{2})\/(\d{2})\/(\d{4})/i.exec(t);
+    linhas.forEach(function (l) {
+      l = l.trim();
+      var m = /^(\d{2})[\/ ](\d{2}|[A-Za-z]{3})(?:[\/ ](\d{2,4}))?\s+(.+?)\s+(-?)R?\$?\s*(-?)([\d.]+,\d{2})(?:\s{2,}\S.*)?$/.exec(l);
+      if (!m) return;
+      var mes = m[2];
+      if (/^[A-Za-z]{3}$/.test(mes)) { var mm = MESES_NU[mes.toUpperCase()]; if (!mm) return; mes = ('0' + mm).slice(-2); }
+      var a = m[3] ? (m[3].length === 2 ? '20' + m[3] : m[3]) : null;
+      var data = a ? a + '-' + mes + '-' + m[1] : ano(m[1], mes);
+      if (!a && venc && Number(mes) > Number(venc[2])) data = (Number(venc[3]) - 1) + '-' + mes + '-' + m[1];
+      var neg = !!(m[5] || m[6]);
+      var v = lerValor(m[7]);
+      if (neg) itens.push(itemFatura({ data: data, descricao: limparDescricaoBanco(m[4]), valor: v, natureza: /pagamento|pgto|pagto/i.test(m[4]) ? 'pagamento' : 'credito' }));
+      else add(data, m[4], v);
+    });
+    return itens.length >= 2 ? { formato: 'generico', itens: itens, ignoradas: 0, totalDeclarado: null } : null;
+  }
+
   // Descobre se o texto é um CSV do Inter ou o texto copiado de uma fatura do PagBank.
   function lerFatura(texto) {
     var t = String(texto == null ? '' : texto).replace(/^﻿/, '');
@@ -724,7 +795,8 @@
     else if (/total parcial da fatura|fatura aberta/i.test(t) && /^\d{2}\/\d{2}$/m.test(t)) r = lerFaturaRennerSite(t);
     else if (/Lançamentos detalhados do período|Realize Sociedade|Compras parceladas\s*-\s*Pr[oó]ximas Faturas/i.test(t)) r = lerFaturaRenner(t);
     else r = lerFaturaPagBank(t);
-    return r.itens.length ? r : null;
+    if (!r || !r.itens.length) r = lerFaturaGenerica(t);
+    return r && r.itens.length ? r : null;
   }
 
   var CATEGORIA_DO_BANCO = {
@@ -899,6 +971,24 @@
   }
 
 
+  // Divide entre várias pessoas: pcts = [{id, pct}]. O que sobrar da soma das porcentagens fica com você.
+  function partirVarios(valor, pcts) {
+    var c = Math.round(Number(valor) * 100), usado = 0;
+    var partes = pcts.map(function (x) {
+      var v = Math.round(c * Math.min(100, Math.max(0, Number(x.pct))) / 100);
+      usado += v;
+      return { id: x.id, valor: v / 100 };
+    });
+    return { meu: (c - usado) / 100, partes: partes };
+  }
+
+  // Parcelas em que a primeira tem valor próprio e o resto é dividido igualmente.
+  function dividirParcelasComPrimeira(total, n, primeira) {
+    if (!(n > 1) || !(primeira > 0) || primeira >= total) return dividirParcelas(total, n);
+    var resto = Math.round(total * 100) - Math.round(primeira * 100);
+    return [Math.round(primeira * 100) / 100].concat(dividirParcelas(resto / 100, n - 1));
+  }
+
   // Previsão dos próximos meses: o que já está lançado (parcelas, contas fixas...) mais as contas fixas que ainda
   // vão ser lançadas. semSalario = ignora as receitas que vêm de contas fixas (para ver "e se o salário parar?").
   function previsaoMeses(recs, lancs, mesInicio, n, semSalario) {
@@ -974,8 +1064,8 @@
     competenciaCartao: competenciaCartao,
     ehEstorno: ehEstorno,
     previsaoMeses: previsaoMeses, serieMensal: serieMensal,
-    partirValor: partirValor,
-    valorDaFatura: valorDaFatura, limparDescricaoBanco: limparDescricaoBanco, lerFaturaInter: lerFaturaInter, lerFaturaRenner: lerFaturaRenner, lerFaturaItau: lerFaturaItau, lerFaturaNubank: lerFaturaNubank, lerFaturaRennerSite: lerFaturaRennerSite, lerExtratoPagBank: lerExtratoPagBank,
+    partirValor: partirValor, partirVarios: partirVarios, dividirParcelasComPrimeira: dividirParcelasComPrimeira,
+    valorDaFatura: valorDaFatura, limparDescricaoBanco: limparDescricaoBanco, lerFaturaInter: lerFaturaInter, lerFaturaRenner: lerFaturaRenner, lerFaturaGenerica: lerFaturaGenerica, lerFaturaItau: lerFaturaItau, lerFaturaNubank: lerFaturaNubank, lerFaturaRennerSite: lerFaturaRennerSite, lerExtratoPagBank: lerExtratoPagBank,
     lerFaturaPagBank: lerFaturaPagBank, lerFatura: lerFatura, CATEGORIA_DO_BANCO: CATEGORIA_DO_BANCO,
     chaveCompra: chaveCompra, dataDaParcela: dataDaParcela,
     recorrentesDoMes: recorrentesDoMes, dataDaRecorrente: dataDaRecorrente,

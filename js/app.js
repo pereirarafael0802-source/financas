@@ -628,8 +628,8 @@
       cartaoId: editando ? (lanc.cartao_id || null) : null,
       contaId: editando ? (lanc.conta_id || null) : contaPadrao(),
       pessoaId: editando ? (lanc.pessoa_id || null) : null,
-      divideId: null,
-      divPct: 50,
+      divisoes: [],
+      primeira: '',
       dirty: { desc: editando, valor: editando, cat: editando, data: editando, parc: false, cartao: editando, quem: editando }
     };
     var f = estado.form;
@@ -666,7 +666,9 @@
       '<label for="f-data" class="so-leitor">Escolher outra data</label><input id="f-data" type="date"></div>' +
       '<div id="f-extra" class="form-campos"></div>';
     if (!editando) {
-      html += '<div><div class="suave pequeno rotulo">Parcelas</div><div class="chips" id="f-parcelas"></div><p id="f-previa" class="previa" aria-live="polite"></p></div>';
+      html += '<div><div class="suave pequeno rotulo">Parcelas</div><div class="chips" id="f-parcelas"></div><p id="f-previa" class="previa" aria-live="polite"></p>' +
+        '<div id="f-primeira-caixa" hidden><label for="f-primeira">Valor da 1ª parcela (opcional)</label><input id="f-primeira" type="text" inputmode="decimal" autocomplete="off" placeholder="igual às outras">' +
+        '<p class="suave mini">As outras parcelas dividem o que sobra do valor total.</p></div></div>';
     }
     html += '</section><p id="f-erro" class="erro" role="alert"></p>' +
       '<div class="folha-rodape">' +
@@ -759,16 +761,22 @@
     $('#f-extra').addEventListener('click', function (ev) {
       var d = ev.target.closest('[data-div]');
       if (!d) return;
-      f.divideId = d.getAttribute('data-div') || null;
+      var id = d.getAttribute('data-div');
+      if (!id) f.divisoes = [];
+      else if (f.divisoes.some(function (x) { return x.id === id; })) f.divisoes = f.divisoes.filter(function (x) { return x.id !== id; });
+      else f.divisoes.push({ id: id, pct: 0 });
+      igualarDivisao();
       pintarExtra();
     });
     $('#f-extra').addEventListener('input', function (ev) {
-      if (ev.target.id !== 'f-pct') return;
+      var idp = ev.target.getAttribute('data-pct');
+      if (!idp) return;
       var n = Number(String(ev.target.value).replace(',', '.'));
-      f.divPct = isNaN(n) ? 50 : n;
+      f.divisoes.forEach(function (x) { if (x.id === idp) x.pct = isNaN(n) ? 0 : n; });
       atualizarDivisao();
     });
     $('#f-valor').addEventListener('input', atualizarDivisao);
+    if ($('#f-primeira')) $('#f-primeira').addEventListener('input', function () { f.primeira = this.value; atualizarPrevia(); });
     $('#f-extra').addEventListener('click', async function (ev) {
       var b = ev.target.closest('[data-quem]');
       if (!b) return;
@@ -784,7 +792,7 @@
         } catch (e) { $('#f-erro').textContent = mensagemErro(e); }
       } else {
         f.pessoaId = v || null;
-        if (f.pessoaId) f.divideId = null;
+        if (f.pessoaId) f.divisoes = [];
       }
       pintarExtra();
     });
@@ -820,7 +828,7 @@
     if (f.tipo !== 'despesa') {
       // Receita pode ser a devolução (estorno) de uma compra no seu cartão: ela abate da fatura em vez de contar como renda.
       f.pessoaId = null;
-      f.divideId = null;
+      f.divisoes = [];
       var meus = cartoesAtivos().filter(function (c) { return !c.dono_id; });
       var escolhido = cartaoPorId(f.cartaoId);
       if (!escolhido || escolhido.dono_id) f.cartaoId = null;
@@ -853,14 +861,15 @@
         '<button type="button" class="chip" data-quem="__nova">+ Outra pessoa</button></div>' +
         (f.pessoaId ? '<p class="suave mini">Essa compra não entra nas suas despesas; ela vira um acerto a receber.</p>' : '') + '</div>';
       if (!f.pessoaId && f.modo !== 'editar' && estado.pessoas.length) {
-        var alvo = estado.pessoas.filter(function (p) { return p.id === f.divideId; })[0];
-        html += '<div><div class="suave pequeno rotulo">Dividir a compra com alguém?</div><div class="chips">' +
-          '<button type="button" class="chip" data-div="" aria-pressed="' + (!alvo) + '">Não</button>' +
+        html += '<div><div class="suave pequeno rotulo">Dividir a compra com alguém? (pode marcar várias pessoas)</div><div class="chips">' +
+          '<button type="button" class="chip" data-div="" aria-pressed="' + (!f.divisoes.length) + '">Não</button>' +
           estado.pessoas.map(function (p) {
-            return '<button type="button" class="chip" data-div="' + esc(p.id) + '" aria-pressed="' + (f.divideId === p.id) + '">' + esc(p.nome) + '</button>';
+            return '<button type="button" class="chip" data-div="' + esc(p.id) + '" aria-pressed="' + f.divisoes.some(function (x) { return x.id === p.id; }) + '">' + esc(p.nome) + '</button>';
           }).join('') + '</div>' +
-          (alvo ? '<div class="margem-sup"><label for="f-pct">Parte de ' + esc(alvo.nome) + ' (%)</label><input id="f-pct" type="text" inputmode="decimal" autocomplete="off" value="' + esc(String(f.divPct).replace('.', ',')) + '"></div>' +
-            '<p id="f-divprev" class="suave mini"></p>' : '') + '</div>';
+          (f.divisoes.length ? f.divisoes.map(function (x) {
+            var p = estado.pessoas.filter(function (q) { return q.id === x.id; })[0];
+            return '<div class="margem-sup"><label for="f-pct-' + esc(x.id) + '">Parte de ' + esc(p ? p.nome : '') + ' (%)</label><input id="f-pct-' + esc(x.id) + '" data-pct="' + esc(x.id) + '" type="text" inputmode="decimal" autocomplete="off" value="' + esc(String(x.pct).replace('.', ',')) + '"></div>';
+          }).join('') + '<p id="f-divprev" class="suave mini"></p>' : '') + '</div>';
       }
     }
     caixa.innerHTML = html + htmlConta();
@@ -886,15 +895,25 @@
   }
 
   // "Você: R$ 50,00 · Amanda: R$ 50,00" enquanto digita.
+  // Divide em partes iguais entre você e quem foi marcado (100 / (pessoas + você)); depois dá para ajustar cada parte.
+  function igualarDivisao() {
+    var f = estado.form, k = f.divisoes.length;
+    if (!k) return;
+    var cada = Math.floor(10000 / (k + 1)) / 100;
+    f.divisoes.forEach(function (x) { x.pct = cada; });
+  }
+
   function atualizarDivisao() {
     var f = estado.form;
     var alvo = $('#f-divprev');
-    if (!alvo || !f.divideId) return;
-    var p = estado.pessoas.filter(function (x) { return x.id === f.divideId; })[0];
+    if (!alvo || !f.divisoes.length) return;
     var v = U.lerValor($('#f-valor').value);
-    if (!p || !(v > 0)) { alvo.textContent = 'Digite o valor da compra para ver quanto fica para cada um.'; return; }
-    var parte = U.partirValor(v, f.divPct);
-    alvo.textContent = 'Você: ' + U.formatarBRL(parte.meu) + ' · ' + p.nome + ': ' + U.formatarBRL(parte.dela) + (f.parcelas > 1 ? ' (valor total, antes de parcelar)' : '');
+    if (!(v > 0)) { alvo.textContent = 'Digite o valor da compra para ver quanto fica para cada um.'; return; }
+    var r = U.partirVarios(v, f.divisoes);
+    alvo.textContent = 'Você: ' + U.formatarBRL(r.meu) + ' · ' + r.partes.map(function (x) {
+      var p = estado.pessoas.filter(function (q) { return q.id === x.id; })[0];
+      return (p ? p.nome : '?') + ': ' + U.formatarBRL(x.valor);
+    }).join(' · ') + (f.parcelas > 1 ? ' (valor total, antes de parcelar)' : '');
   }
 
   function pintarTipo() {
@@ -966,8 +985,11 @@
     var el = $('#f-previa');
     if (!el) return;
     var v = U.lerValor($('#f-valor').value);
+    var cx = $('#f-primeira-caixa');
+    if (cx) cx.hidden = !(f.parcelas > 1);
     if (f.parcelas > 1 && v > 0) {
-      var p = U.dividirParcelas(v, f.parcelas);
+      var pr = f.primeira ? U.lerValor(f.primeira) : 0;
+      var p = U.dividirParcelasComPrimeira(v, f.parcelas, pr);
       el.textContent = f.parcelas + 'x de ' + U.formatarBRL(p[p.length - 1]) + (p[0] !== p[p.length - 1] ? ' (a primeira de ' + U.formatarBRL(p[0]) + ')' : '');
     } else {
       el.textContent = '';
@@ -1020,9 +1042,16 @@
     var pessoaId = f.tipo === 'despesa' ? (f.pessoaId || null) : null;
     var c = cartaoPorId(cartaoId);
     if (c && c.dono_id) pessoaId = null;
-    var divideId = (f.tipo === 'despesa' && f.modo !== 'editar' && !pessoaId && !(c && c.dono_id)) ? (f.divideId || null) : null;
-    if (divideId && !(Number(f.divPct) > 0 && Number(f.divPct) <= 100)) return { erro: 'A parte da outra pessoa precisa ficar entre 0 e 100%.' };
-    return { desc: desc, valor: valor, data: data, catId: $('#f-cat').value || null, cartaoId: cartaoId, pessoaId: pessoaId, divideId: divideId,
+    var divisoes = (f.tipo === 'despesa' && f.modo !== 'editar' && !pessoaId && !(c && c.dono_id)) ? f.divisoes.slice() : [];
+    var soma = 0;
+    for (var i = 0; i < divisoes.length; i++) {
+      if (!(Number(divisoes[i].pct) > 0)) return { erro: 'A parte de cada pessoa precisa ser maior que 0%.' };
+      soma += Number(divisoes[i].pct);
+    }
+    if (soma > 100.0001) return { erro: 'As partes somam mais de 100%. Ajuste as porcentagens.' };
+    var primeira = f.modo !== 'editar' && f.parcelas > 1 && f.primeira ? U.lerValor(f.primeira) : 0;
+    if (primeira && primeira >= valor) return { erro: 'A primeira parcela precisa ser menor que o valor total.' };
+    return { desc: desc, valor: valor, data: data, catId: $('#f-cat').value || null, cartaoId: cartaoId, pessoaId: pessoaId, divisoes: divisoes, primeira: primeira,
       conta: estado.contas.length ? { conta_id: cartaoId ? null : (f.contaId || null) } : {} };
   }
 
@@ -1045,7 +1074,7 @@
         }, dados.conta));
       } else {
         var n = f.parcelas;
-        var valores = U.dividirParcelas(dados.valor, n);
+        var valores = U.dividirParcelasComPrimeira(dados.valor, n, dados.primeira);
         var grupo = n > 1 ? uuid() : null;
         var linhas = [];
         valores.forEach(function (v, i) {
@@ -1057,10 +1086,10 @@
             cartao_id: dados.cartaoId
           };
           Object.assign(base, dados.conta);
-          if (dados.divideId) {
-            var parte = U.partirValor(v, f.divPct);
+          if (dados.divisoes.length) {
+            var parte = U.partirVarios(v, dados.divisoes);
             if (parte.meu > 0) linhas.push(Object.assign({}, base, { valor: parte.meu, pessoa_id: null }));
-            if (parte.dela > 0) linhas.push(Object.assign({}, base, { valor: parte.dela, pessoa_id: dados.divideId }));
+            parte.partes.forEach(function (x) { if (x.valor > 0) linhas.push(Object.assign({}, base, { valor: x.valor, pessoa_id: x.id })); });
           } else {
             linhas.push(Object.assign({}, base, { valor: v, pessoa_id: dados.pessoaId }));
           }

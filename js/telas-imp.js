@@ -170,9 +170,9 @@ window.TelasImp = function (ctx) {
     var i = imp();
     return cabecalho('Passo 1 de 2') +
       '<section class="cartao pilha">' +
-      '<div><div class="suave pequeno rotulo">Escolha o PDF da fatura (Itaú, Nubank, Renner, PagBank) ou o CSV do Inter</div>' +
+      '<div><div class="suave pequeno rotulo">Escolha o PDF da fatura (Itaú, Nubank, Renner, PagBank) , CSV ou OFX de qualquer banco</div>' +
       '<label class="botao secundario" for="imp-arquivo">Escolher arquivo</label>' +
-      '<input id="imp-arquivo" class="so-leitor" type="file" accept=".pdf,.csv,.txt,application/pdf,text/csv,text/plain"></div>' +
+      '<input id="imp-arquivo" class="so-leitor" type="file" accept=".pdf,.csv,.txt,.ofx,.qfx,application/pdf,text/csv,text/plain"></div>' +
       '<div><label for="imp-texto">Ou cole aqui o texto copiado da fatura</label>' +
       '<textarea id="imp-texto" rows="7" placeholder="Abra o PDF, aperte Ctrl + A e Ctrl + C, e cole aqui (Ctrl + V)">' + esc(i.texto) + '</textarea></div>' +
       seletorCartao() +
@@ -248,7 +248,7 @@ window.TelasImp = function (ctx) {
     var somaCompras = (compras.reduce(function (s, x) { return s + Math.round(x.it.valor * 100); }, 0) - creditos.reduce(function (s, x) { return s + Math.round(x.it.valor * 100); }, 0)) / 100;
 
     var html = cabecalho('Passo 2 de 2') + '<section class="cartao pilha">' +
-      '<div class="linha-sp"><strong>' + esc(c ? c.nome : 'Escolha o cartão') + '</strong><span class="suave pequeno">' + ({ inter: 'Arquivo do Inter', renner: 'Fatura da Renner', itau: 'Fatura do Itaú', nubank: 'Fatura do Nubank' }[r.formato] || 'Fatura do PagBank') + '</span></div>' +
+      '<div class="linha-sp"><strong>' + esc(c ? c.nome : 'Escolha o cartão') + '</strong><span class="suave pequeno">' + ({ inter: 'Arquivo do Inter', renner: 'Fatura da Renner', itau: 'Fatura do Itaú', nubank: 'Fatura do Nubank', generico: 'Formato novo (confira com atenção)' }[r.formato] || 'Fatura do PagBank') + '</span></div>' +
       seletorCartao();
     if (r.totalDeclarado !== null) {
       var bate = Math.round(r.totalDeclarado * 100) === Math.round(somaCompras * 100);
