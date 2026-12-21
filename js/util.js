@@ -359,7 +359,10 @@
       var sa = l.match(/^Saldo Anterior\s+(-?)R\$\s*([\d.]+,\d{2})/i);
       if (sa) { fechar(); saldoAnterior = (sa[1] ? -1 : 1) * Math.round(parseFloat(sa[2].replace(/\./g, '').replace(',', '.')) * 100) / 100; return; }
       if (/^Saldo do dia/i.test(l) || /^(Compartilhar|Voltar|Ordenar|Extrato por)/i.test(l)) { fechar(); return; }
-      var v = l.match(/^(.*?)\s*(-?)R\$\s*([\d.]+,\d{2})\s*$/);
+      // Rodapé e cabeçalho de página (Inter e outros) não fazem parte de nenhum lançamento.
+      if (/^(Fale com a gente|SAC:|Ouvidoria|Solicitado em|Saldo (total|dispon|bloqueado))/i.test(l)) { fechar(); return; }
+      // Extrato do Inter: duas colunas ("Valor" e "Saldo por transação"). Vale a primeira.
+      var v = l.match(/^(.*?)\s*(-?)R\$\s*([\d.]+,\d{2})\s+-?R\$\s*[\d.]+,\d{2}\s*$/) || l.match(/^(.*?)\s*(-?)R\$\s*([\d.]+,\d{2})\s*$/);
       if (v && dia && v[1].trim()) {
         fechar();
         atual = { data: dia, titulo: v[1].trim(), neg: !!v[2], valor: Math.round(parseFloat(v[3].replace(/\./g, '').replace(',', '.')) * 100) / 100, linhas: [] };
@@ -403,7 +406,7 @@
     var r = lerExtratoLinhas(texto);
     if (!r.itens.length) r = lerExtratoCorrido(texto);
     r.itens.forEach(function (i) {
-      i.fatura = /realize/i.test(i.descricao) && i.tipo === 'despesa';
+      i.fatura = /realize|pagamento (de )?fatura/i.test(i.descricao) && i.tipo === 'despesa';
       i.rendimento = /^(Credito Juros|Correcao Monetaria)/i.test(i.descricao);
     });
     return r;

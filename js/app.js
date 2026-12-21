@@ -23,6 +23,7 @@
     lancs: [],
     anterior: [],
     busca: '',
+    selecao: null,
     carregando: false,
     erro: '',
     ocultarLembrete: false,
@@ -529,11 +530,61 @@
     return '<p class="suave pequeno">' + l.length + ' lançamentos · entradas ' + U.formatarBRL(rec) + ' · saídas ' + U.formatarBRL(des) + '</p>';
   }
 
+  function itemSelecao(l) {
+    var marcado = !!estado.selecao[l.id];
+    var cartao = l.cartao_id ? estado.cartoes.filter(function (c) { return c.id === l.cartao_id; })[0] : null;
+    var sub = catNome(l.categoria_id) + ' · ' + U.dataCurta(l.data) + (cartao ? ' · ' + cartao.nome : '');
+    return '<button type="button" class="item item-sel' + (marcado ? ' marcado' : '') + '" role="checkbox" aria-checked="' + marcado + '" data-acao="sel-item" data-id="' + esc(l.id) + '">' +
+      '<span class="caixa-sel" aria-hidden="true">' + (marcado ? '✓' : '') + '</span>' +
+      '<span class="item-esq"><span class="item-desc">' + esc(l.descricao) + '</span><span class="item-sub">' + esc(sub) + '</span></span>' +
+      '<span class="item-valor ' + (l.tipo === 'receita' ? 'positivo' : 'negativo') + '">' + (l.tipo === 'receita' ? '+ ' : '− ') + esc(U.formatarBRL(l.valor)) + '</span></button>';
+  }
+
   function htmlLista() {
     var lista = listaFiltrada();
     if (!estado.lancs.length) return '<p class="vazio">Nenhum lançamento neste mês. Toque no + para começar.</p>';
     if (!lista.length) return '<p class="vazio">Nada encontrado para essa busca.</p>';
-    return '<div class="lista cartao">' + lista.map(itemLancamento).join('') + '</div>';
+    return '<div class="lista cartao">' + lista.map(estado.selecao ? itemSelecao : function (l) { return itemLancamento(l); }).join('') + '</div>';
+  }
+
+  function idsSelecionados() { return Object.keys(estado.selecao || {}).filter(function (k) { return estado.selecao[k]; }); }
+
+  function htmlBarraSel() {
+    if (!estado.selecao) {
+      return estado.lancs.length ? '<button type="button" class="botao secundario pequeno" data-acao="sel-iniciar">Selecionar vários para excluir</button>' : '';
+    }
+    var n = idsSelecionados().length;
+    return '<div class="barra-sel"><span class="barra-sel-n">' + n + (n === 1 ? ' selecionado' : ' selecionados') + '</span>' +
+      '<button type="button" class="botao secundario pequeno" data-acao="sel-todos">Todos da lista</button>' +
+      '<button type="button" class="botao perigo pequeno" data-acao="sel-excluir"' + (n ? '' : ' disabled') + '>Excluir</button>' +
+      '<button type="button" class="botao secundario pequeno" data-acao="sel-cancelar">Cancelar</button></div>';
+  }
+
+  function redesenharSel() {
+    $('#lista').innerHTML = htmlLista();
+    $('#barra-sel').innerHTML = htmlBarraSel();
+  }
+
+  async function excluirSelecionados() {
+    var ids = idsSelecionados();
+    if (!ids.length) return;
+    var porId = {};
+    estado.lancs.forEach(function (l) { porId[l.id] = l; });
+    var fixas = ids.filter(function (id) { return porId[id] && porId[id].recorrente_id; }).length;
+    var texto = 'Excluir ' + ids.length + (ids.length === 1 ? ' lançamento' : ' lançamentos') + '? Isso não pode ser desfeito.' +
+      (fixas ? ' Atenção: ' + fixas + (fixas === 1 ? ' vem' : ' vêm') + ' de conta fixa e pode(m) voltar a aparecer no mês atual.' : '') +
+      ' Parcelas: só as marcadas são excluídas.';
+    var escolha = await perguntar('Excluir selecionados', texto, [
+      { rotulo: 'Excluir ' + ids.length, valor: 'sim', classe: 'perigo' },
+      { rotulo: 'Cancelar', valor: 'cancelar', classe: 'secundario' }
+    ]);
+    if (escolha !== 'sim') return;
+    try {
+      await B.excluirVarios(ids);
+      estado.selecao = null;
+      await recarregar();
+      aviso(ids.length + (ids.length === 1 ? ' lançamento excluído' : ' lançamentos excluídos'));
+    } catch (e) { aviso(mensagemErro(e)); }
   }
 
   function telaLancamentos() {
@@ -541,6 +592,7 @@
       '<div><label for="busca" class="so-leitor">Buscar lançamento</label>' +
       '<input id="busca" type="search" placeholder="Buscar por descrição ou categoria" value="' + esc(estado.busca) + '"></div>' +
       htmlFiltros() + '<div id="resumo-filtro">' + resumoFiltro() + '</div>' +
+      '<div id="barra-sel">' + htmlBarraSel() + '</div>' +
       '<div id="lista">' + htmlLista() + '</div>';
   }
 
@@ -557,7 +609,7 @@
       '<button type="button" class="botao" data-acao="backup">Baixar backup (.json)</button></section>' +
       S.secaoHtml() +
       '<section class="cartao"><button type="button" class="botao secundario" data-acao="sair">Sair da conta</button></section>' +
-      '<p class="suave mini centro">Versão 20 · funciona sem internet.</p>';
+      '<p class="suave mini centro">Versão 21 · funciona sem internet.</p>';
   }
 
   function desenharTela() {
@@ -1198,8 +1250,9 @@
     if (CT && CT.acao(acao, alvo)) return;
     if (CD && CD.acao(acao, alvo)) return;
     if (I && I.acao(acao, alvo)) return;
-    if (acao === 'aba') { estado.aba = alvo.getAttribute('data-aba'); desenharTela(); }
+    if (acao === 'aba') { estado.aba = alvo.getAttribute('data-aba'); estado.selecao = null; desenharTela(); }
     else if (acao === 'mes-ant' || acao === 'mes-prox') {
+      estado.selecao = null;
       estado.mes = U.somarMeses(estado.mes, acao === 'mes-ant' ? -1 : 1);
       await recarregar();
     }
@@ -1210,6 +1263,15 @@
       if (l) abrirFolha(l);
     }
     else if (acao === 'fechar-folha') fecharFolha();
+    else if (acao === 'sel-iniciar') { estado.selecao = {}; redesenharSel(); }
+    else if (acao === 'sel-cancelar') { estado.selecao = null; redesenharSel(); }
+    else if (acao === 'sel-item') { var sid = alvo.getAttribute('data-id'); estado.selecao[sid] = !estado.selecao[sid]; redesenharSel(); }
+    else if (acao === 'sel-todos') {
+      var visiveis = listaFiltrada(), todos = visiveis.every(function (x) { return estado.selecao[x.id]; });
+      visiveis.forEach(function (x) { estado.selecao[x.id] = !todos; });
+      redesenharSel();
+    }
+    else if (acao === 'sel-excluir') await excluirSelecionados();
     else if (acao === 'tentar-de-novo') {
       if (!estado.cats.length) await abrirApp(); else await recarregar();
     }

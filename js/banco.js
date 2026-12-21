@@ -127,6 +127,12 @@
     await ok(sb.from('lancamentos').delete().eq(coluna, valor));
   }
 
+  async function excluirVarios(ids) {
+    for (var i = 0; i < ids.length; i += 100) {
+      await ok(sb.from('lancamentos').delete().in('id', ids.slice(i, i + 100)));
+    }
+  }
+
   // Tudo que tem cartão ou pessoa (de qualquer mês): base das faturas e dos acertos.
   async function lancamentosRelacionados() {
     return (await ok(
@@ -272,7 +278,7 @@
     iniciar: iniciar, sessao: sessao, entrar: entrar, criarConta: criarConta, esqueciSenha: esqueciSenha, novaSenha: novaSenha,
     recuperando: function () { return RECUPERANDO; }, linkExpirado: function () { return LINK_EXPIRADO; }, sair: sair,
     categorias: categorias, regras: regras, salvarRegra: salvarRegra,
-    lancamentos: lancamentos, inserir: inserir, atualizar: atualizar, excluir: excluir,
+    lancamentos: lancamentos, inserir: inserir, atualizar: atualizar, excluir: excluir, excluirVarios: excluirVarios,
     lancamentosRelacionados: lancamentosRelacionados,
     recorrentes: recorrentes, inserirRecorrente: inserirRecorrente, atualizarRecorrente: atualizarRecorrente,
     lancamentosRecorrentes: lancamentosRecorrentes,

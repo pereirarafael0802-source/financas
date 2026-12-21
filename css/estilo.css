@@ -344,8 +344,18 @@ body.bloqueado { overflow: hidden; }
 .conta-linha { padding: 2px 0; }
 .apagado { opacity: .6; }
 
-.filtros { background: var(--cartao, #fff); border: 1px solid var(--borda); border-radius: 12px; padding: 10px 14px; }
+.filtros { background: var(--cartao); border: 1px solid var(--borda); border-radius: 12px; padding: 10px 14px; }
 .filtros summary { cursor: pointer; font-weight: 600; min-height: 32px; display: flex; align-items: center; }
 .filtros .form-campos { margin-top: 10px; display: grid; gap: 10px; }
 
 .linha-det { width: 100%; background: none; border: 0; padding: 6px 0; color: inherit; font: inherit; text-align: left; cursor: pointer; min-height: 36px; }
+
+/* seleção em lote no Histórico */
+.barra-sel { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; background: var(--cartao); border: 1px solid var(--borda); border-radius: 12px; }
+.barra-sel-n { font-weight: 700; flex: 1 1 100%; }
+.barra-sel .botao { width: auto; flex: 1 1 auto; }
+.item-sel { display: flex; align-items: center; gap: 12px; width: 100%; }
+.item-sel .item-esq { flex: 1; }
+.caixa-sel { flex: none; width: 24px; height: 24px; border: 2px solid var(--suave); border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: 16px; line-height: 1; }
+.item-sel.marcado .caixa-sel { background: var(--acento); border-color: var(--acento); color: #fff; }
+.item-sel.marcado { background: var(--acento-fundo); }

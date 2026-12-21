@@ -270,8 +270,12 @@ window.TelasConta = function (ctx) {
       '<button type="button" class="botao" id="ct-salvar">Ler extrato</button>');
     var lido = null;
     var botao = $('#ct-salvar');
-    function cartaoFatura() {
+    function cartaoFatura(item) {
       var l = estado.cartoes.filter(function (x) { return x.ativo !== false && !x.dono_id && x.dia_vencimento; });
+      // Se o extrato cita o cartão ("Pagamento fatura cartao Inter"), usa esse.
+      var texto = item ? U.semAcento(item.descricao) : '';
+      var citado = texto ? l.filter(function (x) { var n = U.semAcento(x.nome).trim(); return n.length > 2 && texto.indexOf(n) !== -1; }) : [];
+      if (citado.length === 1) return citado[0];
       var r = l.filter(function (x) { return U.semAcento(x.nome).indexOf('renner') !== -1; })[0];
       return r || (l.length === 1 ? l[0] : null);
     }
@@ -292,14 +296,14 @@ window.TelasConta = function (ctx) {
     }
     function previa() {
       var novos = lido.itens.filter(function (i) { return !i.dup; });
-      var fat = cartaoFatura();
       var html = '<p><strong>' + novos.length + ' novos</strong>' + (lido.itens.length - novos.length ? ' · ' + (lido.itens.length - novos.length) + ' já lançados (serão ignorados)' : '') + '</p><div class="lista">' +
         lido.itens.map(function (i) {
+          var fat = i.fatura ? cartaoFatura(i) : null;
           var rot = i.fatura ? (fat ? 'Pagamento da fatura ' + fat.nome : 'Pagamento de fatura') : i.descricao;
           return '<div class="item' + (i.dup ? ' apagado' : '') + '"><span class="item-esq"><span class="item-desc">' + esc(rot) + '</span><span class="item-sub">' +
             esc(U.dataCurta(i.data)) + (i.dup ? ' · já lançado' : '') + '</span></span><span class="item-valor">' + (i.tipo === 'despesa' ? '−' : '+') + brl(Math.round(i.valor * 100)) + '</span></div>';
         }).join('') + '</div>';
-      if (lido.itens.some(function (i) { return i.fatura && !i.dup; }) && !fat) html += '<p class="erro">Não achei o cartão de crédito para a fatura; ela será lançada como despesa comum.</p>';
+      if (lido.itens.some(function (i) { return i.fatura && !i.dup && !cartaoFatura(i); })) html += '<p class="erro">Não achei o cartão de crédito para a fatura; ela será lançada como despesa comum.</p>';
       html += '<p class="suave mini">Depois de importar, toque em <strong>Ajustar saldo</strong> e digite o saldo atual da conta para bater certinho.</p>';
       $('#ex-previa').innerHTML = html;
       botao.textContent = novos.length ? 'Importar ' + novos.length : 'Nada novo para importar';
@@ -316,10 +320,10 @@ window.TelasConta = function (ctx) {
       }
       botao.disabled = true; botao.textContent = 'Importando…';
       try {
-        var fat = cartaoFatura();
         var linhas = [], movs = [];
         lido.itens.forEach(function (i) {
           if (i.dup) return;
+          var fat = i.fatura ? cartaoFatura(i) : null;
           if (i.fatura && fat) { movs.push({ tipo: 'fatura', data: i.data, valor: i.valor, conta_id: c.id, cartao_id: fat.id, vence: venceDe(fat, i.data), descricao: 'Fatura ' + fat.nome }); return; }
           var cat = null;
           if (i.tipo === 'despesa') cat = U.sugerirCategoria(i.descricao, 'despesa', estado.cats, estado.regras) || U.categoriaPadrao('despesa', estado.cats);
