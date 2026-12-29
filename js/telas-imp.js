@@ -142,8 +142,12 @@ window.TelasImp = function (ctx) {
   }
 
   function pessoaDoItem(x) {
-    if (x.it.natureza === 'credito') return null;
     var c = cartao(imp().cartaoId);
+    if (x.it.natureza === 'credito') {
+      // Estorno de compra de outra pessoa abate o que ela te deve.
+      var pe = x.pessoaId;
+      return (pe && pe !== '__minha' && pe.indexOf('d:') !== 0 && !(c && c.dono_id)) ? pe : null;
+    }
     if (c && c.dono_id) return null; // compra no cartão de outra pessoa é sua
     if (x.pessoaId && x.pessoaId.indexOf('d:') === 0) return null;
     if (x.pessoaId) return x.pessoaId;
@@ -213,12 +217,12 @@ window.TelasImp = function (ctx) {
         estado.cats.filter(function (k) { return k.tipo === 'despesa'; }).map(function (k) {
           return '<option value="' + esc(k.id) + '"' + (k.id === x.catId ? ' selected' : '') + '>' + esc(k.nome) + '</option>';
         }).join('') + '</select></div>' +
-        ((c && c.dono_id) || it.natureza === 'credito' ? '' :
-          '<div><label for="imp-p-' + idx + '">De quem é a compra?</label><select id="imp-p-' + idx + '" data-imp-pessoa="' + idx + '">' +
+        ((c && c.dono_id) ? '' :
+          '<div><label for="imp-p-' + idx + '">' + (it.natureza === 'credito' ? 'De quem é o estorno?' : 'De quem é a compra?') + '</label><select id="imp-p-' + idx + '" data-imp-pessoa="' + idx + '">' +
           '<option value="">' + (it.final && i.finais[it.final] ? 'Padrão deste cartão' : 'Minha') + '</option>' +
           '<option value="__minha"' + (x.pessoaId === '__minha' ? ' selected' : '') + '>Minha</option>' +
           estado.pessoas.map(function (p) { return '<option value="' + esc(p.id) + '"' + (x.pessoaId === p.id ? ' selected' : '') + '>' + esc(p.nome) + '</option>'; }).join('') +
-          estado.pessoas.map(function (p) { return '<option value="d:' + esc(p.id) + '"' + (x.pessoaId === 'd:' + p.id ? ' selected' : '') + '>Dividir 50% com ' + esc(p.nome) + '</option>'; }).join('') + '</select></div>') +
+          (it.natureza === 'credito' ? '' : estado.pessoas.map(function (p) { return '<option value="d:' + esc(p.id) + '"' + (x.pessoaId === 'd:' + p.id ? ' selected' : '') + '>Dividir 50% com ' + esc(p.nome) + '</option>'; }).join('')) + '</select></div>') +
         '</div>';
     }
     return html + '</div>';
@@ -309,7 +313,7 @@ window.TelasImp = function (ctx) {
         linhas.push({
           tipo: 'receita', descricao: x.descricao.trim() || it.descricao, valor: it.valor, data: dataEfetiva(it),
           mes_competencia: U.competenciaCartao(dataEfetiva(it), cartao(i.cartaoId)), categoria_id: x.catId || null,
-          cartao_id: i.cartaoId, parcela_numero: 1, parcelas_total: 1
+          cartao_id: i.cartaoId, parcela_numero: 1, parcelas_total: 1, pessoa_id: pessoaDoItem(x)
         });
         estornos++;
         return;

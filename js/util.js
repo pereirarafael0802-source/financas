@@ -837,12 +837,14 @@
     var pendentes = [];
 
     lancs.forEach(function (l) {
-      if (l.tipo !== 'despesa') return;
+      // Estorno de compra de outra pessoa (receita no cartão com pessoa): reduz o que ela te deve.
+      var estorno = l.tipo === 'receita' && !!l.cartao_id && !!l.pessoa_id;
+      if (l.tipo !== 'despesa' && !estorno) return;
       var c = l.cartao_id ? cartao[l.cartao_id] : null;
       var pid = null;
       var sinal = 0;
-      if (l.pessoa_id && (!c || !c.dono_id)) { pid = l.pessoa_id; sinal = 1; }
-      else if (!l.pessoa_id && c && c.dono_id) { pid = c.dono_id; sinal = -1; }
+      if (l.pessoa_id && (!c || !c.dono_id)) { pid = l.pessoa_id; sinal = estorno ? -1 : 1; }
+      else if (!estorno && !l.pessoa_id && c && c.dono_id) { pid = c.dono_id; sinal = -1; }
       if (!pid || !por[pid]) return;
       var v = sinal * Math.round(Number(l.valor) * 100);
       if (l.mes_competencia > mesAtual) {
