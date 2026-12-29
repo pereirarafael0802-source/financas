@@ -496,7 +496,8 @@
     var termo = U.semAcento(estado.busca).trim();
     var min = filtro.min ? U.lerValor(filtro.min) : null, max = filtro.max ? U.lerValor(filtro.max) : null;
     return estado.lancs.filter(function (l) {
-      if (filtro.pessoa && l.pessoa_id !== filtro.pessoa) return false;
+      if (filtro.pessoa === '__eu') { if (l.pessoa_id) return false; }
+      else if (filtro.pessoa && l.pessoa_id !== filtro.pessoa) return false;
       if (filtro.cartao && l.cartao_id !== filtro.cartao) return false;
       if (filtro.conta && l.conta_id !== filtro.conta) return false;
       if (filtro.cat && l.categoria_id !== filtro.cat) return false;
@@ -515,7 +516,7 @@
 
   function htmlFiltros() {
     return '<details class="filtros"' + (filtroAtivo() ? ' open' : '') + '><summary>Filtros' + (filtroAtivo() ? ' (ativos)' : '') + '</summary><div class="form-campos">' +
-      '<div><label for="fl-pessoa">Pessoa</label><select id="fl-pessoa">' + opcoesFiltro(estado.pessoas, filtro.pessoa, 'Todas') + '</select></div>' +
+      '<div><label for="fl-pessoa">Pessoa</label><select id="fl-pessoa">' + opcoesFiltro(estado.pessoas, filtro.pessoa, 'Todas').replace('</option>', '</option><option value="__eu"' + (filtro.pessoa === '__eu' ? ' selected' : '') + '>Eu (minhas)</option>') + '</select></div>' +
       '<div><label for="fl-cartao">Cartão</label><select id="fl-cartao">' + opcoesFiltro(estado.cartoes, filtro.cartao, 'Todos') + '</select></div>' +
       (estado.contas.length ? '<div><label for="fl-conta">Conta</label><select id="fl-conta">' + opcoesFiltro(estado.contas, filtro.conta, 'Todas') + '</select></div>' : '') +
       '<div><label for="fl-cat">Categoria</label><select id="fl-cat">' + opcoesFiltro(estado.cats, filtro.cat, 'Todas') + '</select></div>' +
@@ -610,7 +611,7 @@
       '<button type="button" class="botao" data-acao="backup">Baixar backup (.json)</button></section>' +
       S.secaoHtml() +
       '<section class="cartao"><button type="button" class="botao secundario" data-acao="sair">Sair da conta</button></section>' +
-      '<p class="suave mini centro">Versão 23 · funciona sem internet.</p>';
+      '<p class="suave mini centro">Versão 24 · funciona sem internet.</p>';
   }
 
   function desenharTela() {
