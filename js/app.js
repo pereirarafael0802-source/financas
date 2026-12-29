@@ -24,6 +24,7 @@
     anterior: [],
     busca: '',
     selecao: null,
+    faturasAbertas: {},
     carregando: false,
     erro: '',
     ocultarLembrete: false,
@@ -609,7 +610,7 @@
       '<button type="button" class="botao" data-acao="backup">Baixar backup (.json)</button></section>' +
       S.secaoHtml() +
       '<section class="cartao"><button type="button" class="botao secundario" data-acao="sair">Sair da conta</button></section>' +
-      '<p class="suave mini centro">Versão 22 · funciona sem internet.</p>';
+      '<p class="suave mini centro">Versão 23 · funciona sem internet.</p>';
   }
 
   function desenharTela() {

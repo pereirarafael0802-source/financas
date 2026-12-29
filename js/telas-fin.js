@@ -51,6 +51,20 @@ window.TelasFin = function (ctx) {
 
   /* ---------- tela Cartões ---------- */
 
+  // Uma compra da fatura; tocar abre para editar.
+  function linhaCompraCartao(l) {
+    var est = l.tipo === 'receita';
+    var sub = U.dataCurta(l.data) + (l.parcelas_total > 1 ? ' · parcela ' + l.parcela_numero + '/' + l.parcelas_total : '') +
+      (est ? ' · estorno' : '') + (l.pessoa_id ? ' · de ' + nomePessoa(l.pessoa_id) : '');
+    return '<button type="button" class="item" data-acao="editar" data-id="' + esc(l.id) + '">' +
+      '<span class="item-esq"><span class="item-desc">' + esc(l.descricao) + '</span><span class="item-sub">' + esc(sub) + '</span></span>' +
+      '<span class="item-valor ' + (est ? 'positivo' : 'negativo') + '">' + (est ? '+ ' : '− ') + brl(Number(l.valor)) + '</span></button>';
+  }
+
+  function listaCompras(itens) {
+    return '<div class="lista cartao">' + itens.map(linhaCompraCartao).join('') + '</div>';
+  }
+
   function cartaoProprio(c, hoje) {
     var pagos = {};
     (estado.movs || []).forEach(function (m) {
@@ -74,8 +88,11 @@ window.TelasFin = function (ctx) {
       html += '<p class="suave pequeno">Nenhuma fatura em aberto.</p>';
     }
     r.faturas.slice(0, 3).forEach(function (f) {
-      html += '<div class="fatura"><div><div class="fatura-titulo">Fatura que vence em ' + U.dataCurta(f.vence) + '</div>' +
-        '<div class="suave mini">' + (f.fechada ? 'Fechada em ' : 'Fecha em ') + U.dataCurta(f.fecha) + (f.paga ? ' · <span class="positivo">Paga</span>' : '') + '</div></div><strong>' + brl(f.total) + '</strong></div>';
+      var chave = c.id + '|' + f.vence;
+      var aberta = !!(estado.faturasAbertas && estado.faturasAbertas[chave]);
+      html += '<button type="button" class="fatura fatura-botao" data-acao="abrir-fatura" data-chave="' + esc(chave) + '" aria-expanded="' + aberta + '"><div><div class="fatura-titulo">Fatura que vence em ' + U.dataCurta(f.vence) + '</div>' +
+        '<div class="suave mini">' + (f.fechada ? 'Fechada em ' : 'Fecha em ') + U.dataCurta(f.fecha) + (f.paga ? ' · <span class="positivo">Paga</span>' : '') + ' · ' + f.qtd + (f.qtd === 1 ? ' lançamento' : ' lançamentos') + ' ' + (aberta ? '▲' : '▼') + '</div></div><strong>' + brl(f.total) + '</strong></button>';
+      if (aberta) html += listaCompras(f.itens);
       if (!f.paga && f.total > 0 && estado.movsOk && estado.contas.length) {
         html += '<button type="button" class="botao secundario pequeno" data-acao="pagar-fatura" data-cartao="' + esc(c.id) + '" data-vence="' + esc(f.vence) + '" data-valor="' + f.total + '">Paguei esta fatura</button>';
       }
@@ -99,6 +116,14 @@ window.TelasFin = function (ctx) {
       if (l.mes_competencia <= mes && !q[l.id]) pendente += v;
     });
     var dono = nomePessoa(c.dono_id);
+    var todos = estado.relac.filter(function (l) { return l.cartao_id === c.id && (l.tipo === 'despesa' || l.tipo === 'receita'); })
+      .sort(function (p, q) { return p.data < q.data ? 1 : p.data > q.data ? -1 : 0; });
+    var chaveO = c.id + '|todos';
+    var abertoO = !!(estado.faturasAbertas && estado.faturasAbertas[chaveO]);
+    var verO = todos.length
+      ? '<button type="button" class="botao secundario pequeno" data-acao="abrir-fatura" data-chave="' + esc(chaveO) + '" aria-expanded="' + abertoO + '">' +
+        (abertoO ? 'Esconder lançamentos' : 'Ver lançamentos (' + todos.length + ')') + '</button>' + (abertoO ? listaCompras(todos) : '')
+      : '';
     return '<section class="cartao pilha"><div class="cartao-topo"><div class="linha-nome"><h2 class="nome-cartao">' + esc(c.nome) +
       '</h2><span class="badge neutro">De ' + esc(dono) + '</span></div></div>' +
       '<div class="duas-colunas"><div><div class="suave mini">Suas compras este mês</div><div class="valor-medio">' + brl(esteMes / 100) + '</div></div>' +
@@ -106,7 +131,7 @@ window.TelasFin = function (ctx) {
       (pendente > 0
         ? '<div class="nota">Você deve ' + brl(pendente / 100) + ' a ' + esc(dono) + ' por compras neste cartão</div>'
         : '<p class="suave pequeno">Nada pendente com ' + esc(dono) + ' neste cartão.</p>') +
-      '<button type="button" class="botao secundario pequeno" data-acao="editar-cartao" data-id="' + esc(c.id) + '">Editar cartão</button></section>';
+      verO + '<button type="button" class="botao secundario pequeno" data-acao="editar-cartao" data-id="' + esc(c.id) + '">Editar cartão</button></section>';
   }
 
   function telaCartoes() {
@@ -517,6 +542,13 @@ window.TelasFin = function (ctx) {
   /* ---------- cliques que pertencem a este módulo ---------- */
 
   function acao(nome, alvo) {
+    if (nome === 'abrir-fatura') {
+      var ch = alvo.getAttribute('data-chave');
+      estado.faturasAbertas = estado.faturasAbertas || {};
+      estado.faturasAbertas[ch] = !estado.faturasAbertas[ch];
+      var y = window.scrollY; ctx.desenharTela(); window.scrollTo(0, y);
+      return true;
+    }
     if (nome === 'novo-cartao') { abrirFolhaCartao(null); return true; }
     if (nome === 'editar-cartao') {
       var c = estado.cartoes.filter(function (x) { return x.id === alvo.getAttribute('data-id'); })[0];

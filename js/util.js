@@ -421,7 +421,8 @@
       if (l.cartao_id !== cartao.id || (l.tipo !== 'despesa' && !ehEstorno(l))) return;
       var f = dataFatura(l.data, cartao.dia_fechamento, cartao.dia_vencimento, !!cartao.fecha_no_dia);
       if (f.vence < hoje) return;
-      if (!mapa[f.vence]) mapa[f.vence] = { fecha: f.fecha, vence: f.vence, total: 0, deOutros: 0, qtd: 0 };
+      if (!mapa[f.vence]) mapa[f.vence] = { fecha: f.fecha, vence: f.vence, total: 0, deOutros: 0, qtd: 0, itens: [] };
+      mapa[f.vence].itens.push(l);
       var c = (ehEstorno(l) ? -1 : 1) * Math.round(Number(l.valor) * 100);
       mapa[f.vence].total += c;
       mapa[f.vence].qtd += 1;
@@ -430,7 +431,8 @@
     var lista = Object.keys(mapa).sort().map(function (k) {
       var x = mapa[k];
       var paga = x.total > 0 && (pagos[x.vence] || 0) >= x.total;
-      return { fecha: x.fecha, vence: x.vence, total: x.total / 100, deOutros: x.deOutros / 100, qtd: x.qtd, fechada: hoje >= x.fecha, paga: paga };
+      x.itens.sort(function (p, q) { return p.data < q.data ? 1 : p.data > q.data ? -1 : 0; });
+      return { fecha: x.fecha, vence: x.vence, total: x.total / 100, deOutros: x.deOutros / 100, qtd: x.qtd, fechada: hoje >= x.fecha, paga: paga, itens: x.itens };
     });
     // fatura já paga libera o limite do cartão
     var usado = lista.reduce(function (s, x) { return s + (x.paga ? 0 : Math.round(x.total * 100)); }, 0) / 100;

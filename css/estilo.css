@@ -359,3 +359,6 @@ body.bloqueado { overflow: hidden; }
 .caixa-sel { flex: none; width: 24px; height: 24px; border: 2px solid var(--suave); border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: 16px; line-height: 1; }
 .item-sel.marcado .caixa-sel { background: var(--acento); border-color: var(--acento); color: #fff; }
 .item-sel.marcado { background: var(--acento-fundo); }
+
+/* fatura que abre e fecha */
+.fatura-botao { width: 100%; background: none; border-left: 0; border-right: 0; border-bottom: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
